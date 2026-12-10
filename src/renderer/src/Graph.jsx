@@ -5,6 +5,23 @@ const H = 700
 const M = { top: 24, right: 50, bottom: 52, left: 74 }
 const PW = W - M.left - M.right
 const PH = H - M.top - M.bottom
+const LOG_MIN = Math.log10(20)
+const LOG_MAX = Math.log10(20000)
+
+// Warna SVG dikira di JS (bukan CSS var) — PNG export serialize SVG ke imej, jadi nilai mesti konkrit.
+const PALETTE = {
+  dark: { bg: '#14161a', grid: '#2a2e35', gridMinor: '#1e2126', zero: '#4a4f58', text: '#9aa0aa', band: '#6f7580', bandFill: 'rgba(255,255,255,0.018)', cursor: '#6b717b', tipBg: 'rgba(29,32,38,0.94)', tipBorder: '#3a3e45', tipText: '#cdd2da', nodeStroke: '#14161a', target: '#f5f5f5', diff: '#ffd54f', eq: '#ffd54f', eqDrag: '#ffb74d' },
+  light: { bg: '#fafbfc', grid: '#d3d8de', gridMinor: '#e7eaee', zero: '#98a0ab', text: '#4d545e', band: '#7a808a', bandFill: 'rgba(0,0,0,0.03)', cursor: '#8a909a', tipBg: 'rgba(255,255,255,0.95)', tipBorder: '#c5cad1', tipText: '#2a2d33', nodeStroke: '#fafbfc', target: '#2a2d33', diff: '#9a6b00', eq: '#a87400', eqDrag: '#c25e00' }
+}
+
+// gelapkan warna pastel untuk latar cerah (kuning/hijau muda hampir tak nampak atas putih)
+function shade(hex, amt) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '')
+  if (!m) return hex
+  const n = parseInt(m[1], 16)
+  const ch = (v) => Math.round(v * (1 - amt)).toString(16).padStart(2, '0')
+  return `#${ch((n >> 16) & 255)}${ch((n >> 8) & 255)}${ch(n & 255)}`
+}
 
 export function smoothPoints(points, octaves) {
   if (octaves <= 0 || !octaves) return points
@@ -86,9 +103,12 @@ const BANDS = [
   { name: 'Air', from: 10000, to: 20000 }
 ]
 
-export default function Graph({ curves, target, targetAdj, bounds, xDomain, setXDomain, yDomain, setYDomain, smoothing, normalize, normFreq, normDb, showLabels, inspector, showBands, diff, eqFilters, onEqFilterChange, unitVariance, onContextAction }) {
+export default function Graph({ theme = 'dark', curves, target, targetAdj, bounds, xDomain, setXDomain, yDomain, setYDomain, smoothing, normalize, normFreq, normDb, showLabels, inspector, showBands, diff, eqFilters, onEqFilterChange, unitVariance, onContextAction }) {
+  const P = PALETTE[theme === 'light' ? 'light' : 'dark']
+  const strokeOf = (c) => (theme === 'light' ? shade(c, 0.28) : c)
   const [ctxMenu, setCtxMenu] = useState(null)
   const [draggingFilter, setDraggingFilter] = useState(null)
+  const [panning, setPanning] = useState(false)
   const svgRef = useRef(null)
   const [hover, setHover] = useState(null)
   const dragRef = useRef(null)
@@ -104,8 +124,24 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
 
   const [x0, x1] = xDomain
   const [y0, y1] = yDomain
+  const dom = useRef({})
+  dom.current = { x0, x1, y0, y1, setXDomain, setYDomain }
   const xScale = useCallback((f) => M.left + ((Math.log10(f) - Math.log10(x0)) / (Math.log10(x1) - Math.log10(x0))) * PW, [x0, x1])
   const yScale = useCallback((v) => M.top + ((y1 - v) / (y1 - y0)) * PH, [y0, y1])
+
+  // Koordinat skrin → unit viewBox melalui matriks CTM sebenar SVG.
+  // Dulu: (clientX - rect.left) / rect.width * W — SALAH bila SVG di-letterbox (max-height: 60vh
+  // menjadikan kandungan lebih sempit daripada elemen) → kursor/inspector/drag node tersasar sehingga puluhan px.
+  const toSvg = (clientX, clientY) => {
+    const svg = svgRef.current
+    const ctm = svg && svg.getScreenCTM()
+    if (!ctm) return null
+    const pt = svg.createSVGPoint()
+    pt.x = clientX
+    pt.y = clientY
+    const p = pt.matrixTransform(ctm.inverse())
+    return { x: p.x, y: p.y }
+  }
 
   const processed = useMemo(() => {
     const getOffset = (pts) => {
@@ -115,7 +151,7 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
     }
     const list = []
     for (const c of curves) {
-      if (c.hidden) continue
+      if (c.hidden || !c.points || c.points.length < 2) continue
       let pts = smoothing > 0 ? smoothPoints(c.points, smoothing) : [...c.points]
       // offset dikira pada processed points (smoothed kalau ada) — konsisten dengan target
       const off = getOffset(pts)
@@ -138,34 +174,49 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
 
   const xTicks = useMemo(() => X_TICKS.filter((f) => f >= x0 && f <= x1), [x0, x1])
   const yTicks = useMemo(() => {
-    const step = (y1 - y0) / ((y1 - y0) / 5)
+    // langkah "cantik" (1/2/5/10/20) supaya ≤ ~12 garisan — dulu tetap 5 dB → 21 label bertindih pada ±50 dB
+    const span = y1 - y0
+    const step = [1, 2, 5, 10, 20, 50].find((s) => span / s <= 12) || 50
     const out = []
-    for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) out.push(v)
+    for (let v = Math.ceil(y0 / step) * step; v <= y1 + 1e-9; v += step) out.push(Math.round(v * 100) / 100)
     return out
   }, [y0, y1])
 
-  const onWheel = (e) => {
-    e.preventDefault()
+  // wheel zoom — didaftar SEKALI, baca domain terkini melalui ref
+  useEffect(() => {
     const svg = svgRef.current
-    const rect = svg.getBoundingClientRect()
-    const px = ((e.clientX - rect.left) / rect.width) * W
-    const py = ((e.clientY - rect.top) / rect.height) * H
-    const fracX = Math.min(1, Math.max(0, (px - M.left) / PW))
-    const lf = Math.log10(x0) + fracX * (Math.log10(x1) - Math.log10(x0))
-    const factor = e.deltaY > 0 ? 1.2 : 1 / 1.2
-    let nx0 = Math.pow(10, lf - (lf - Math.log10(x0)) * factor)
-    let nx1 = Math.pow(10, lf + (Math.log10(x1) - lf) * factor)
-    nx0 = Math.max(20, nx0)
-    nx1 = Math.min(20000, nx1)
-    if (nx1 / nx0 < 1.05 || nx1 / nx0 > 1000) return
-    // y zoom if ctrl, else x only... simpler: also zoom y
-    const fracY = Math.min(1, Math.max(0, (py - M.top) / PH))
-    const vy = y0 + fracY * (y1 - y0)
-    let ny0 = vy - (vy - y0) * factor
-    let ny1 = vy + (y1 - vy) * factor
-    if (ny1 - ny0 > 2 && ny1 - ny0 < 120) setYDomain([ny0, ny1])
-    setXDomain([nx0, nx1])
-  }
+    if (!svg) return
+    const onWheel = (e) => {
+      e.preventDefault()
+      const { x0, x1, y0, y1, setXDomain, setYDomain } = dom.current
+      const p = toSvg(e.clientX, e.clientY)
+      if (!p) return
+      const fracX = Math.min(1, Math.max(0, (p.x - M.left) / PW))
+      const lf = Math.log10(x0) + fracX * (Math.log10(x1) - Math.log10(x0))
+      const factor = e.deltaY > 0 ? 1.2 : 1 / 1.2
+      let nx0 = Math.pow(10, lf - (lf - Math.log10(x0)) * factor)
+      let nx1 = Math.pow(10, lf + (Math.log10(x1) - lf) * factor)
+      nx0 = Math.max(20, nx0)
+      nx1 = Math.min(20000, nx1)
+      if (nx1 / nx0 < 1.05 || nx1 / nx0 > 1000.5) return
+      const fracY = Math.min(1, Math.max(0, (p.y - M.top) / PH))
+      const vy = y1 - fracY * (y1 - y0) // titik di bawah kursor (y membesar ke bawah)
+      const ny0 = vy - (vy - y0) * factor
+      const ny1 = vy + (y1 - vy) * factor
+      if (ny1 - ny0 > 2 && ny1 - ny0 < 120) setYDomain([ny0, ny1])
+      setXDomain([nx0, nx1])
+    }
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', onWheel)
+  }, [])
+
+  // Esc menutup menu klik-kanan
+  useEffect(() => {
+    if (!ctxMenu) return
+    const onKey = (e) => { if (e.key === 'Escape') setCtxMenu(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [ctxMenu])
 
   const onMouseDown = (e) => {
     if (ctxMenu) {
@@ -174,7 +225,8 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
       return
     }
     if (e.button === 0) {
-      dragRef.current = { startX: e.clientX, startY: e.clientY, x0, x1, y0, y1 }
+      const p = toSvg(e.clientX, e.clientY)
+      if (p) dragRef.current = { sx: p.x, sy: p.y, x0, x1, y0, y1, started: false }
     }
   }
 
@@ -188,11 +240,10 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
 
   const onMouseMove = (e) => {
     if (ctxMenu) return // menu terbuka — biarkan klik
-    const svg = svgRef.current
-    if (!svg) return
-    const rect = svg.getBoundingClientRect()
-    const px = ((e.clientX - rect.left) / rect.width) * W
-    const py = ((e.clientY - rect.top) / rect.height) * H
+    const p = toSvg(e.clientX, e.clientY)
+    if (!p) return
+    const px = p.x
+    const py = p.y
 
     // EQ filter node drag — freq = X axis, gain = Y axis
     if (filterDragRef.current) {
@@ -207,17 +258,21 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
       return
     }
 
-    if (dragRef.current && (Math.abs(e.clientX - dragRef.current.startX) > 3 || Math.abs(e.clientY - dragRef.current.startY) > 3)) {
-      const d = dragRef.current
-      const dx = (e.clientX - d.startX) / rect.width
-      const dy = (e.clientY - d.startY) / rect.height
-      const df = dx * (Math.log10(d.x1) - Math.log10(d.x0))
-      let n0 = Math.pow(10, Math.log10(d.x0) - df)
-      let n1 = Math.pow(10, Math.log10(d.x1) - df)
-      n0 = Math.max(20, n0)
-      n1 = Math.min(20000, Math.max(n0 * 1.05, n1))
-      const dv = dy * (d.y1 - d.y0)
-      setXDomain([n0, n1])
+    const d = dragRef.current
+    if (d) {
+      const dxs = px - d.sx
+      const dys = py - d.sy
+      if (!d.started && Math.abs(dxs) < 3 && Math.abs(dys) < 3) return
+      if (!d.started) { d.started = true; setPanning(true); setHover(null) }
+      // pan dalam ruang log, kekal lebar tetingkap bila sampai hujung (dulu "memampat" julat di 20Hz/20kHz)
+      const span = Math.log10(d.x1) - Math.log10(d.x0)
+      const df = (dxs / PW) * span
+      let l0 = Math.log10(d.x0) - df
+      let l1 = Math.log10(d.x1) - df
+      if (l0 < LOG_MIN) { l0 = LOG_MIN; l1 = Math.min(LOG_MAX, l0 + span) }
+      if (l1 > LOG_MAX) { l1 = LOG_MAX; l0 = Math.max(LOG_MIN, l1 - span) }
+      const dv = (dys / PH) * (d.y1 - d.y0)
+      setXDomain([Math.pow(10, l0), Math.pow(10, l1)])
       setYDomain([d.y0 + dv, d.y1 + dv])
       return
     }
@@ -229,38 +284,39 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
     const f = Math.pow(10, lf)
     const readings = processed.map((c) => {
       const db = interp(c.display.length > 1 ? c.display : c.points, f)
-      return { name: c.name, color: c.color, db, isTarget: c.isTarget }
+      return { name: c.name, color: c.isTarget ? P.target : strokeOf(c.color), db, isTarget: c.isTarget }
     })
     setHover({ px, f, readings })
   }
 
-  const onMouseUp = () => {
+  const endDrag = () => {
     dragRef.current = null
     filterDragRef.current = null
     setDraggingFilter(null)
+    setPanning(false)
   }
+  const onMouseUp = endDrag
   const onMouseLeave = () => {
     setHover(null)
-    dragRef.current = null
-    filterDragRef.current = null
-    setDraggingFilter(null)
+    endDrag()
   }
 
   const onContextMenu = (e) => {
     e.preventDefault()
     e.stopPropagation()
     const svg = svgRef.current
-    if (!svg) return
-    const rect = svg.getBoundingClientRect()
-    const px = ((e.clientX - rect.left) / rect.width) * W
-    const py = ((e.clientY - rect.top) / rect.height) * H
+    const p = toSvg(e.clientX, e.clientY)
+    if (!svg || !p) return
+    const px = p.x
+    const py = p.y
     if (px < M.left || px > M.left + PW || py < M.top || py > M.top + PH) return
     const lf = Math.log10(x0) + ((px - M.left) / PW) * (Math.log10(x1) - Math.log10(x0))
     const f = Math.pow(10, lf)
     const db = y0 + ((M.top + PH - py) / PH) * (y1 - y0)
-    // clamp supaya menu tak keluar skrin (menu ~170px lebar, ~150px tinggi)
-    const x = Math.min(e.clientX - rect.left, rect.width - 175)
-    const y = Math.min(e.clientY - rect.top, rect.height - 155)
+    // clamp supaya menu tak keluar skrin (menu ~210px lebar, ~170px tinggi)
+    const rect = svg.getBoundingClientRect()
+    const x = Math.max(0, Math.min(e.clientX - rect.left, rect.width - 215))
+    const y = Math.max(0, Math.min(e.clientY - rect.top, rect.height - 175))
     setCtxMenu({ x, y, freq: f, db })
   }
 
@@ -269,13 +325,6 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
     onContextAction(action, ctxMenu.freq, ctxMenu.db)
     setCtxMenu(null)
   }
-
-  useEffect(() => {
-    const svg = svgRef.current
-    if (!svg) return
-    svg.addEventListener('wheel', onWheel, { passive: false })
-    return () => svg.removeEventListener('wheel', onWheel)
-  }, [x0, x1, y0, y1])
 
   const dashArray = (style) => {
     switch (style) {
@@ -291,24 +340,52 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
     let tpts = smoothPoints(target.points, smoothing || 0)
     // apply target adjustments supaya bounds ikut target yang adjusted
     if (targetAdj) tpts = adjustPoints(tpts, targetAdj)
+    // bounds mesti ikut offset normalisasi yang sama dengan garis target (dulu tak — jalur tersasar bila normalize ON)
+    const tOffset = normalize ? (normDb || 0) - interp(tpts, normFreq) : 0
     const upper = []
     const lower = []
     for (const [f, v] of tpts) {
       if (f < x0 || f > x1) continue
       const width = bounds(f)
-      upper.push([f, v + width])
-      lower.push([f, v - width])
+      upper.push([f, v + tOffset + width])
+      lower.push([f, v + tOffset - width])
     }
     if (!upper.length) return null
     const up = toPath(upper, xScale, yScale)
     const lowRev = toPath([...lower].reverse(), xScale, yScale)
     return `${up} ${lowRev.replace(/^M/, 'L')} Z`
-  }, [bounds, target, smoothing, targetAdj, x0, x1, xScale, yScale])
+  }, [bounds, target, smoothing, targetAdj, normalize, normFreq, normDb, x0, x1, xScale, yScale])
+
+  // Label hujung garis: elak bertindih — susun ikut y dan tolak ke bawah minimum 14px
+  const labelPos = useMemo(() => {
+    const items = []
+    processed.forEach((c, i) => {
+      const last = c.display[c.display.length - 1]
+      if (last) items.push({ i, y: yScale(last[1]) + 4, x: Math.min(xScale(last[0]) + 6, M.left + PW - 10) })
+    })
+    items.sort((a, b) => a.y - b.y)
+    for (let k = 1; k < items.length; k++) {
+      if (items[k].y - items[k - 1].y < 14) items[k].y = items[k - 1].y + 14
+    }
+    const out = {}
+    for (const it of items) out[it.i] = { x: it.x, y: Math.min(it.y, M.top + PH - 2) }
+    return out
+  }, [processed, xScale, yScale])
+
+  const visibleCount = processed.filter((c) => !c.isTarget).length
+  const clipId = 'plot-clip'
 
   return (
     <div style={{ position: 'relative' }}>
-    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', maxWidth: '100%', height: 'auto', maxHeight: 'calc(60vh)', cursor: dragRef.current ? 'grabbing' : 'crosshair', display: 'block', background: 'var(--graph-bg, #14161a)', borderRadius: '8px' }}
-      onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={onMouseUp} onMouseLeave={onMouseLeave} onContextMenu={onContextMenu} className="graph-svg">
+    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} role="img"
+      aria-label={`Frequency response graph, ${visibleCount} curve${visibleCount === 1 ? '' : 's'}${target ? ` and target ${target.name}` : ''}. Scroll to zoom, drag to pan, right-click for options.`}
+      style={{ width: '100%', maxWidth: '100%', height: 'auto', maxHeight: 'calc(60vh)', cursor: panning ? 'grabbing' : 'crosshair', display: 'block', background: P.bg, borderRadius: '8px' }}
+      onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={onMouseUp} onMouseLeave={onMouseLeave} onContextMenu={onContextMenu}
+      onDoubleClick={() => { setXDomain([20, 20000]); setYDomain([-15, 15]) }}
+      className="graph-svg">
+      <defs>
+        <clipPath id={clipId}><rect x={M.left} y={M.top} width={PW} height={PH} /></clipPath>
+      </defs>
       {/* band regions & labels */}
       {showBands && BANDS.map((b, i) => {
         const bx0 = xScale(Math.max(b.from, x0))
@@ -316,56 +393,56 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
         if (bx1 <= bx0) return null
         return (
           <g key={b.name}>
-            <rect x={bx0} y={M.top} width={bx1 - bx0} height={PH} fill={i % 2 === 0 ? 'rgba(255,255,255,0.015)' : 'transparent'} />
-            <line x1={bx0} y1={M.top} x2={bx0} y2={M.top + PH} stroke="#1e2126" strokeWidth={0.5} />
-            <text x={(bx0 + bx1) / 2} y={M.top - 6} fill="#5a5f68" fontSize={10} textAnchor="middle">{b.name}</text>
+            <rect x={bx0} y={M.top} width={bx1 - bx0} height={PH} fill={i % 2 === 0 ? P.bandFill : 'transparent'} />
+            <line x1={bx0} y1={M.top} x2={bx0} y2={M.top + PH} stroke={P.gridMinor} strokeWidth={0.6} />
+            {bx1 - bx0 > 46 && <text x={(bx0 + bx1) / 2} y={M.top - 7} fill={P.band} fontSize={11} textAnchor="middle">{b.name}</text>}
           </g>
         )
       })}
 
       {xTicks.map((f) => (
         <g key={f}>
-          <line x1={xScale(f)} y1={M.top} x2={xScale(f)} y2={M.top + PH} stroke="#26292f" strokeWidth={f === 1000 ? 1.5 : 0.5} />
-          <text x={xScale(f)} y={M.top + PH + 22} fill="#8a8f98" fontSize={13} textAnchor="middle">{f >= 1000 ? `${f / 1000}k` : f}</text>
+          <line x1={xScale(f)} y1={M.top} x2={xScale(f)} y2={M.top + PH} stroke={P.grid} strokeWidth={f === 1000 ? 1.5 : 0.5} />
+          <text x={xScale(f)} y={M.top + PH + 22} fill={P.text} fontSize={14} textAnchor="middle">{f >= 1000 ? `${f / 1000}k` : f}</text>
         </g>
       ))}
       {yTicks.map((v) => (
         <g key={v}>
-          <line x1={M.left} y1={yScale(v)} x2={M.left + PW} y2={yScale(v)} stroke={Math.abs(v) < 0.01 ? '#3a3e45' : '#1e2126'} strokeWidth={Math.abs(v) < 0.01 ? 1 : 0.5} />
-          <text x={M.left - 10} y={yScale(v) + 4} fill="#8a8f98" fontSize={13} textAnchor="end">{Math.round(v)}</text>
+          <line x1={M.left} y1={yScale(v)} x2={M.left + PW} y2={yScale(v)} stroke={Math.abs(v) < 0.01 ? P.zero : P.gridMinor} strokeWidth={Math.abs(v) < 0.01 ? 1 : 0.6} />
+          <text x={M.left - 10} y={yScale(v) + 5} fill={P.text} fontSize={14} textAnchor="end">{Math.round(v)}</text>
         </g>
       ))}
-      <text x={M.left + PW / 2} y={H - 10} fill="#8a8f98" fontSize={14} textAnchor="middle">Frequency (Hz)</text>
-      <text x={20} y={M.top + PH / 2} fill="#8a8f98" fontSize={14} textAnchor="middle" transform={`rotate(-90 20 ${M.top + PH / 2})`}>Level (dB)</text>
+      <text x={M.left + PW / 2} y={H - 10} fill={P.text} fontSize={14} textAnchor="middle">Frequency (Hz)</text>
+      <text x={20} y={M.top + PH / 2} fill={P.text} fontSize={14} textAnchor="middle" transform={`rotate(-90 20 ${M.top + PH / 2})`}>Level (dB)</text>
 
-      {boundsPath && <path d={boundsPath} fill="rgba(79,195,247,0.08)" stroke="rgba(79,195,247,0.25)" strokeWidth={1} />}
+      <g clipPath={`url(#${clipId})`}>
+        {boundsPath && <path d={boundsPath} fill="rgba(79,150,247,0.10)" stroke="rgba(79,150,247,0.35)" strokeWidth={1} />}
 
-      {processed.map((c, i) => (
-        <path key={c.name + i} d={toPath(c.display, xScale, yScale)} fill="none"
-          stroke={c.color || (c.isTarget ? '#f5f5f5' : '#8a8f98')} strokeWidth={c.weight || 2.2} strokeDasharray={c.isTarget ? '6 4' : dashArray(c.dash)} strokeLinejoin="round" strokeLinecap="round" opacity={c.isTarget ? 0.85 : 1} />
-      ))}
+        {processed.map((c, i) => (
+          <path key={c.name + i} d={toPath(c.display, xScale, yScale)} fill="none"
+            stroke={c.isTarget ? P.target : strokeOf(c.color || '#8a8f98')} strokeWidth={c.weight || 2.2} strokeDasharray={c.isTarget ? '6 4' : dashArray(c.dash)} strokeLinejoin="round" strokeLinecap="round" opacity={c.isTarget ? 0.85 : 1} />
+        ))}
 
-      {/* unit variance band ±2dB */}
-      {unitVariance && processed.filter((c) => !c.isTarget && !c.hidden).map((c, i) => {
-        const upper = c.display.map(([f, v]) => [f, v + 2])
-        const lower = c.display.map(([f, v]) => [f, v - 2]).reverse()
-        if (!upper.length) return null
-        const d = `${toPath(upper, xScale, yScale)} ${toPath(lower, xScale, yScale).replace(/^M/, 'L')} Z`
-        return <path key={`uv${i}`} d={d} fill={c.color + '22'} stroke="none" />
-      })}
+        {/* unit variance band ±2dB */}
+        {unitVariance && processed.filter((c) => !c.isTarget && !c.hidden).map((c, i) => {
+          const upper = c.display.map(([f, v]) => [f, v + 2])
+          const lower = c.display.map(([f, v]) => [f, v - 2]).reverse()
+          if (!upper.length) return null
+          const d = `${toPath(upper, xScale, yScale)} ${toPath(lower, xScale, yScale).replace(/^M/, 'L')} Z`
+          return <path key={`uv${i}`} d={d} fill={strokeOf(c.color) + '22'} stroke="none" />
+        })}
 
-      {/* diff curve (A−B) */}
-      {diff && diff.length > 0 && (
-        <path d={toPath(diff.filter(([f]) => f >= x0 * 0.98 && f <= x1 * 1.02), xScale, yScale)} fill="none" stroke="#ffd54f" strokeWidth={1.8} strokeDasharray="4 3" strokeLinejoin="round" opacity={0.85} />
-      )}
+        {/* diff curve (A−B) */}
+        {diff && diff.length > 0 && (
+          <path d={toPath(diff.filter(([f]) => f >= x0 * 0.98 && f <= x1 * 1.02), xScale, yScale)} fill="none" stroke={P.diff} strokeWidth={1.8} strokeDasharray="4 3" strokeLinejoin="round" opacity={0.9} />
+        )}
+      </g>
 
       {showLabels && processed.map((c, i) => {
-        const last = c.display[c.display.length - 1]
-        if (!last) return null
-        const lx = Math.min(xScale(last[0]) + 6, M.left + PW - 10)
-        const ly = yScale(last[1])
+        const pos = labelPos[i]
+        if (!pos) return null
         return (
-          <text key={`lbl${i}`} x={lx} y={ly + 4} fill={c.color} fontSize={12} textAnchor="end" fontWeight="600">
+          <text key={`lbl${i}`} x={pos.x} y={pos.y} fill={c.isTarget ? P.target : strokeOf(c.color)} fontSize={13} textAnchor="end" fontWeight="600" style={{ paintOrder: 'stroke', stroke: P.bg, strokeWidth: 3, strokeLinejoin: 'round' }}>
             {c.name.length > 22 ? c.name.slice(0, 22) + '…' : c.name}
           </text>
         )
@@ -378,27 +455,28 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
         const nx = xScale(f.freq)
         const ny = Math.min(M.top + PH, Math.max(M.top, yScale(Math.min(y1, Math.max(y0, f.gain)))))
         return (
-          <g key={`eq${f.idx}`} className="eq-node" onMouseDown={(e) => onFilterNodeDown(e, f.idx)} onDoubleClick={() => onEqFilterChange && onEqFilterChange(f.idx, null)} style={{ cursor: isDragging ? 'grabbing' : 'grab' }}>
-            <circle cx={nx} cy={ny} r={isDragging ? 15 : 13} fill="rgba(255,213,79,0.12)" stroke="none" />
-            <circle cx={nx} cy={ny} r={6.5} fill={isDragging ? '#ffb74d' : '#ffd54f'} stroke="#14161a" strokeWidth={isDragging ? 2.5 : 2} />
-            <text x={nx} y={ny - 11} fill={isDragging ? '#ffb74d' : '#ffd54f'} fontSize={9} textAnchor="middle" fontWeight="600" style={{ pointerEvents: 'none' }}>
-              {f.gain > 0 ? '+' : ''}{f.gain.toFixed(1)}
+          <g key={`eq${f.idx}`} className="eq-node" onMouseDown={(e) => onFilterNodeDown(e, f.idx)} onDoubleClick={(e) => { e.stopPropagation(); onEqFilterChange && onEqFilterChange(f.idx, null) }} style={{ cursor: isDragging ? 'grabbing' : 'grab' }}>
+            <title>{`${f.type} ${Math.round(f.freq)} Hz · ${f.gain > 0 ? '+' : ''}${(+f.gain).toFixed(1)} dB · Q ${(+f.q).toFixed(2)} — drag to adjust, double-click to remove`}</title>
+            <circle cx={nx} cy={ny} r={isDragging ? 16 : 14} fill={P.eq} fillOpacity={0.14} stroke="none" />
+            <circle cx={nx} cy={ny} r={7} fill={isDragging ? P.eqDrag : P.eq} stroke={P.nodeStroke} strokeWidth={isDragging ? 2.5 : 2} />
+            <text x={nx} y={ny - 12} fill={isDragging ? P.eqDrag : P.eq} fontSize={11} textAnchor="middle" fontWeight="700" style={{ pointerEvents: 'none' }}>
+              {f.gain > 0 ? '+' : ''}{(+f.gain).toFixed(1)}
             </text>
           </g>
         )
       })}
 
       {inspector && hover && (
-        <g>
-          <line x1={hover.px} y1={M.top} x2={hover.px} y2={M.top + PH} stroke="#5a5f68" strokeWidth={0.8} strokeDasharray="4 4" />
+        <g style={{ pointerEvents: 'none' }}>
+          <line x1={hover.px} y1={M.top} x2={hover.px} y2={M.top + PH} stroke={P.cursor} strokeWidth={0.8} strokeDasharray="4 4" />
           {hover.readings.map((r, i) => (
-            <circle key={i} cx={hover.px} cy={yScale(r.db)} r={4} fill={r.color} stroke="#14161a" strokeWidth={1.5} />
+            <circle key={i} cx={hover.px} cy={Math.min(M.top + PH, Math.max(M.top, yScale(r.db)))} r={4} fill={r.color} stroke={P.nodeStroke} strokeWidth={1.5} />
           ))}
           <g>
-            <rect x={Math.min(hover.px + 12, W - 280)} y={M.top + 8} width={268} height={Math.min(34 + hover.readings.length * 20, 300)} fill="#1d2026dd" stroke="#3a3e45" rx={6} />
-            <text x={Math.min(hover.px + 24, W - 268)} y={M.top + 28} fill="#cdd2da" fontSize={13} fontWeight="bold">{Math.round(hover.f)} Hz</text>
+            <rect x={hover.px > W / 2 ? Math.max(M.left, hover.px - 12 - 288) : Math.min(hover.px + 12, W - 300)} y={M.top + 8} width={288} height={Math.min(36 + hover.readings.length * 20, 300)} fill={P.tipBg} stroke={P.tipBorder} rx={6} />
+            <text x={(hover.px > W / 2 ? Math.max(M.left, hover.px - 12 - 288) : Math.min(hover.px + 12, W - 300)) + 12} y={M.top + 30} fill={P.tipText} fontSize={14} fontWeight="bold">{Math.round(hover.f)} Hz</text>
             {hover.readings.slice(0, 13).map((r, i) => (
-              <text key={i} x={Math.min(hover.px + 24, W - 268)} y={M.top + 48 + i * 20} fill={r.color} fontSize={12}>
+              <text key={i} x={(hover.px > W / 2 ? Math.max(M.left, hover.px - 12 - 288) : Math.min(hover.px + 12, W - 300)) + 12} y={M.top + 52 + i * 20} fill={r.color} fontSize={13}>
                 {r.name.length > 26 ? r.name.slice(0, 26) + '…' : r.name}: {r.db.toFixed(1)} dB
               </text>
             ))}
@@ -409,16 +487,17 @@ export default function Graph({ curves, target, targetAdj, bounds, xDomain, setX
     {ctxMenu && (
       <div
         className="ctx-menu"
+        role="menu"
         style={{ position: 'absolute', left: ctxMenu.x, top: ctxMenu.y, zIndex: 500 }}
         onMouseDown={(e) => e.stopPropagation()}
         onMouseUp={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
         <p className="ctx-info">{Math.round(ctxMenu.freq)} Hz · {ctxMenu.db.toFixed(1)} dB</p>
-        <button onClick={() => ctxAction('addFilter')}>+ Add filter here</button>
-        <button onClick={() => ctxAction('setTarget')}>🎯 Set as custom target</button>
-        <button onClick={() => ctxAction('pinTop')}>📌 Pin at top</button>
-        <button onClick={() => setCtxMenu(null)}>Close</button>
+        <button role="menuitem" onClick={() => ctxAction('addFilter')}>+ Add filter here</button>
+        <button role="menuitem" onClick={() => ctxAction('setTarget')}>🎯 Set as custom target</button>
+        <button role="menuitem" onClick={() => ctxAction('pinTop')}>📌 Pin first curve</button>
+        <button role="menuitem" onClick={() => setCtxMenu(null)}>Close</button>
       </div>
     )}
     </div>

@@ -189,13 +189,19 @@ export const SERIAL_DEVICE_CONFIG = [
 ]
 
 export function matchHidDevice(vendorId, productId, productName) {
+  const name = productName || ''
+  // pass 1: exact productName match across all vendors (config order) —
+  // resolves devices milik vendor yang VID-nya bertindih (Moondrop vs FiiO/WalkPlay)
   for (const vendor of HID_DEVICE_CONFIG) {
     if (!vendor.vendorIds.includes(vendorId)) continue
-    const name = productName || ''
-    if (vendor.devices[name]) {
-      const dev = vendor.devices[name]
+    const dev = vendor.devices?.[name]
+    if (dev) {
       return { manufacturer: dev.manufacturer || vendor.manufacturer, handler: dev.handler || vendor.handler, model: name, modelConfig: { ...vendor.defaultModelConfig, ...dev } }
     }
+  }
+  // pass 2: vendor block in order — deviceGroups by PID, then vendor fallback
+  for (const vendor of HID_DEVICE_CONFIG) {
+    if (!vendor.vendorIds.includes(vendorId)) continue
     if (vendor.deviceGroups) {
       for (const [group, gc] of Object.entries(vendor.deviceGroups)) {
         if (gc.productIds.includes(productId)) {

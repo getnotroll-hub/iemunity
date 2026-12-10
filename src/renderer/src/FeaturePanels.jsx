@@ -12,6 +12,7 @@ function rmsDist(a, b, from = 40, to = 10000) {
       if (pts[mid][0] < f) lo = mid; else hi = mid
     }
     const [f0, v0] = pts[lo], [f1, v1] = pts[hi]
+    if (f1 === f0) return v0 // titik frekuensi berulang → 0/0 = NaN meracun semua jarak & isihan
     return v0 + (v1 - v0) * ((Math.log(f) - Math.log(f0)) / (Math.log(f1) - Math.log(f0)))
   }
   // align 1kHz
@@ -31,16 +32,25 @@ export function FindSimilar({ curve, models, onLoad }) {
   const [results, setResults] = useState(null)
   const [searching, setSearching] = useState(false)
   const [progress, setProgress] = useState('')
+  const [scanSize, setScanSize] = useState(300)
+  const cancelRef = useRef(false)
 
   const find = async () => {
     if (!curve || !window.api) return
     setSearching(true)
     setResults(null)
-    const candidates = models.filter((m) => m.name !== curve.name && (m.rig === curve.rig || curve.rig === 'custom' || curve.rig === 'sim')).slice(0, 400)
+    cancelRef.current = false
+    const pool = models.filter((m) => m.name !== curve.name && (m.rig === curve.rig || curve.rig === 'custom' || curve.rig === 'sim'))
+    // Sampel sekata merentasi SELURUH pool — dulu `.slice(0, 400)` hanya mengimbas 400 model pertama (A–D sahaja),
+    // jadi "paling serupa" sentiasa berat sebelah ke huruf awal.
+    const stride = Math.max(1, pool.length / scanSize)
+    const candidates = []
+    for (let k = 0; k < scanSize && Math.floor(k * stride) < pool.length; k++) candidates.push(pool[Math.floor(k * stride)])
     const scored = []
     const BATCH = 20
     for (let i = 0; i < candidates.length; i += BATCH) {
-      setProgress(`Scanning ${i}/${candidates.length}… (${scored.length} matched)`)
+      if (cancelRef.current) break
+      setProgress(`Scanning ${i}/${candidates.length}…`)
       const batch = candidates.slice(i, i + BATCH)
       const settled = await Promise.allSettled(batch.map((m) => window.api.dbMeasurements(m.name, m.rig, m.source)))
       for (let j = 0; j < settled.length; j++) {
@@ -48,32 +58,43 @@ export function FindSimilar({ curve, models, onLoad }) {
         if (res.status !== 'fulfilled' || !res.value) continue
         const pts = res.value.AVG || res.value.L || res.value.R
         if (!pts || pts.length < 2) continue
-        scored.push({ model: batch[j], dist: rmsDist(curve.points, pts) })
+        const dist = rmsDist(curve.points, pts)
+        if (Number.isFinite(dist)) scored.push({ model: batch[j], dist })
       }
-      // stop kalau dah cukup
-      if (scored.length >= 200) break
     }
     scored.sort((a, b) => a.dist - b.dist)
     setResults(scored.slice(0, 8))
-    setProgress('')
+    setProgress(cancelRef.current ? `Stopped — ${scored.length} scanned` : `${scored.length} scanned of ${pool.length.toLocaleString()} in database`)
     setSearching(false)
   }
 
   return (
     <div className="findsimilar">
       <div className="row">
-        <button className="primary" onClick={find} disabled={searching}>
-          {searching ? 'Scanning database…' : '🔍 Find similar IEMs'}
+        <button className="primary" onClick={find} disabled={searching || !curve} title={curve ? '' : 'Add a curve first'}>
+          {searching ? 'Scanning database…' : '🔍 Find similar'}
         </button>
-        {searching && progress && <span className="hint" style={{ margin: 0 }}>{progress}</span>}
+        {searching
+          ? <button onClick={() => { cancelRef.current = true }}>Stop</button>
+          : (
+            <label className="tb-inline" title="Each model is downloaded once and cached; larger scans take longer">
+              Scan <select value={scanSize} onChange={(e) => setScanSize(+e.target.value)} style={{ flex: 'none' }}>
+                <option value={150}>150 models</option>
+                <option value={300}>300 models</option>
+                <option value={800}>800 models</option>
+                <option value={2000}>2000 models</option>
+              </select>
+            </label>
+          )}
       </div>
+      {progress && <p className="hint" role="status">{progress}</p>}
       {results && results.length > 0 && (
         <ul className="quick-list">
           {results.map((r, i) => (
             <li key={`${r.model.name}|||${r.model.rig}|||${i}`}>
-              <button className="model-btn" onClick={() => onLoad(r.model)} title="Load ke graph">
+              <button className="model-btn" onClick={() => onLoad(r.model)} title="Add to graph">
                 <span className="mname">{r.model.name}</span>
-                <span className="src-badge">{r.model.source}</span>
+                {r.model.source && <span className="src-badge">{r.model.source}</span>}
                 <span className="rms">±{r.dist.toFixed(1)} dB</span>
               </button>
             </li>
@@ -181,6 +202,7 @@ export function UnitVarianceCompare({ curves }) {
       let lo = 0, hi = pts.length - 1
       while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (pts[mid][0] < f) lo = mid; else hi = mid }
       const [f0, v0] = pts[lo], [f1, v1] = pts[hi]
+      if (f1 === f0) return v0
       return v0 + (v1 - v0) * ((Math.log(f) - Math.log(f0)) / (Math.log(f1) - Math.log(f0)))
     }
     const offA = interp(a.points, 1000)
@@ -224,7 +246,7 @@ export function UnitVarianceCompare({ curves }) {
             {analysis.result.map((r) => (
               <tr key={r.name}>
                 <td>{r.name}</td>
-                <td style={{ color: Math.abs(r.diff) > 2 ? '#e57373' : Math.abs(r.diff) > 1 ? '#ffd54f' : '#81c784' }}>
+                <td className={Math.abs(r.diff) > 2 ? 'neg' : Math.abs(r.diff) > 1 ? 'warn-text' : 'pos'}>
                   {r.diff > 0 ? '+' : ''}{r.diff} dB
                 </td>
               </tr>
@@ -240,7 +262,7 @@ export function UnitVarianceCompare({ curves }) {
 export function UnitVarianceNote({ enabled }) {
   if (!enabled) return null
   return (
-    <p className="hint" style={{ color: '#90a4ae' }}>
+    <p className="hint">
       Shaded ±2dB band shows typical unit-to-unit variance — your unit may differ by this much.
     </p>
   )

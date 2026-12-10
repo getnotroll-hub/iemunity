@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react'
+import { parseEqText } from './dsp'
 
 // ── Universal EQ format export/import ──
 // Squig.link / AutoEq / Wavelet / Peace format (.parametric / txt)
@@ -26,27 +27,9 @@ export function UniversalEqPanel({ filters, preamp, onFiltersFromDevice }) {
     const raw = await window.api.loadPreset()
     if (!raw) return
     try {
-      // parse AutoEq/squig format
-      const filters = []
-      let preamp = 0
-      const pm = raw.match(/Preamp:\s*(-?[\d.]+)/i)
-      if (pm) preamp = parseFloat(pm[1])
-      for (const line of raw.split(/\r?\n/)) {
-        if (!/^Filter\s+\d+:/i.test(line)) continue
-        const fc = line.match(/Fc\s+([\d.]+)\s*Hz/i)
-        const g = line.match(/Gain\s+(-?[\d.]+)\s*dB/i)
-        const q = line.match(/Q\s+([\d.]+)/i)
-        const typeM = line.match(/\b(PK|LSQ|HSQ|LSC|HSC|LS|HS)\b/i)
-        const on = /\bON\b/i.test(line)
-        const off = /\bOFF\b/i.test(line)
-        if (fc && g && typeM) {
-          let type = typeM[1].toUpperCase()
-          if (type === 'LSC' || type === 'LS') type = 'LSQ'
-          if (type === 'HSC' || type === 'HS') type = 'HSQ'
-          filters.push({ type, freq: parseFloat(fc[1]), gain: parseFloat(g[1]), q: q ? parseFloat(q[1]) : 1.41, enabled: !off && on })
-        }
-      }
-      if (!filters.length) throw new Error('No filters found in file')
+      // satu parser sahaja (dsp.parseEqText) — dulu ada salinan kedua di sini yang boleh tersasar dari yang asal
+      const { filters, preamp } = parseEqText(raw)
+      if (!filters.length) throw new Error('No "Filter N: ON PK Fc … Hz Gain … dB Q …" lines found in file')
       onFiltersFromDevice(filters, preamp)
     } catch (e) {
       alert(`Import failed: ${e.message}`)
@@ -57,6 +40,47 @@ export function UniversalEqPanel({ filters, preamp, onFiltersFromDevice }) {
     <div className="row">
       <button onClick={exportUniversal}>⬇ Export universal EQ (.parametric)</button>
       <button onClick={importUniversal}>⬆ Import universal EQ</button>
+    </div>
+  )
+}
+
+// ── Equalizer APO export: config.txt untuk PC-wide EQ ──
+// APO filter type names: PK (peaking), LSC (low shelf), HSC (high shelf)
+// NOT "LSQ"/"HSQ" — APO akan baca sebagai PK (default) kalau nama salah
+const APO_TYPE = { PK: 'PK', LSQ: 'LSC', HSQ: 'HSC', LP: 'LPQ', HP: 'HPQ', LPQ: 'LPQ', HPQ: 'HPQ' }
+
+export function eqToEqualizerApo(filters, preamp) {
+  let out = `Preamp: ${preamp.toFixed(1)} dB\n`
+  let n = 0
+  for (const f of filters) {
+    if (f.enabled === false) continue
+    n++
+    const apoType = APO_TYPE[f.type] || 'PK'
+    out += `Filter ${n}: ON ${apoType} Fc ${f.freq.toFixed(1)} Hz Gain ${f.gain.toFixed(1)} dB Q ${f.q.toFixed(2)}\n`
+  }
+  return out
+}
+
+export function ApoExport({ filters, preamp }) {
+  const exportApo = async () => {
+    if (!window.api) return
+    const active = filters.filter((f) => f.enabled !== false)
+    if (!active.length) { alert('No active EQ filters to export'); return }
+    const txt = eqToEqualizerApo(filters, preamp)
+    const ok = await window.api.saveText('config.txt', txt)
+    if (ok) alert(
+      `config.txt exported — ${active.length} filters\n\n` +
+      `HOW TO USE:\n` +
+      `1. Install Equalizer APO (free): sourceforge.net/projects/equalizerapo\n` +
+      `2. Restart PC after install\n` +
+      `3. Open "Configuration Editor" → File → Open → select this config.txt\n\n` +
+      `Now ALL PC audio (Spotify, YouTube, games) uses your EQ.`
+    )
+  }
+
+  return (
+    <div className="row">
+      <button onClick={exportApo}>🖥 Export Equalizer APO (PC-wide EQ)</button>
     </div>
   )
 }

@@ -62,12 +62,12 @@ export function ScorePanel({ curves, targets, selectedTarget }) {
       {curves.map((c) => {
         const r = calcPreferenceScore(c.points, target.points)
         if (!r) return null
-        const color = r.score >= 85 ? '#81c784' : r.score >= 70 ? '#ffd54f' : '#e57373'
+        const tone = r.score >= 85 ? 'good' : r.score >= 70 ? 'mid' : 'low'
         return (
-          <div className="score-row" key={c.name}>
+          <div className="score-row" key={c.id || c.name}>
             <span className="swatch" style={{ background: c.color }} />
             <span className="cname" title={c.name}>{c.name}</span>
-            <span className="score" style={{ color }}>{r.score}</span>
+            <span className={`score ${tone}`} aria-label={`Score ${r.score} out of 100`}>{r.score}</span>
             <span className="rms" title={`RMS deviation, worst ±${r.worst.d.toFixed(1)}dB @ ${Math.round(r.worst.f)}Hz`}>±{r.rms} dB</span>
           </div>
         )
@@ -118,20 +118,20 @@ export function CompareTable({ curves }) {
   return (
     <table className="manage compare">
       <thead>
-        <tr><th>IEM</th><th>Sub-Bass</th><th>Bass</th><th>Mids</th><th>Ear Gain</th><th>Treble</th></tr>
+        <tr><th scope="col">Curve</th><th scope="col" title="20–60 Hz vs 1 kHz">Sub-Bass</th><th scope="col" title="60–250 Hz">Bass</th><th scope="col" title="400–1500 Hz">Mids</th><th scope="col" title="3 kHz vs 1 kHz">Ear Gain</th><th scope="col" title="6–12 kHz">Treble</th></tr>
       </thead>
       <tbody>
         {curves.map((c) => {
           const b = bandLevels(c.points)
           const fmt = (v) => (
-            <span style={{ color: v > 3 ? '#81c784' : v < -3 ? '#e57373' : '#cdd2da' }}>
-              {v > 0 ? '+' : ''}{b ? '' : ''}{v.toFixed(1)}
+            <span className={v > 3 ? 'pos' : v < -3 ? 'neg' : ''}>
+              {v > 0 ? '+' : ''}{v.toFixed(1)}
             </span>
           )
           return (
-            <tr key={c.name}>
-              <td className="cname" style={{ maxWidth: 180 }}>
-                <span className="swatch" style={{ background: c.color, display: 'inline-block' }} /> {c.name}
+            <tr key={c.id || c.name}>
+              <td className="cname" style={{ maxWidth: 180 }} title={c.name}>
+                <span className="swatch" style={{ background: c.color }} /> {c.name}
               </td>
               <td>{fmt(b.subBass)}</td>
               <td>{fmt(b.bass)}</td>
@@ -184,9 +184,9 @@ export function AmpCalc({ curves }) {
         </button>
       )}
       <div className="row">
-        <label>Imp: <input type="number" value={z} onChange={(e) => setZ(+e.target.value)} style={{ width: 60 }} /> Ω</label>
-        <label>Sens: <input type="number" value={sens} onChange={(e) => setSens(+e.target.value)} style={{ width: 60 }} /> dB/mW</label>
-        <label>SPL: <input type="number" value={spl} onChange={(e) => setSpl(+e.target.value)} style={{ width: 60 }} /> dB</label>
+        <label>Imp: <input type="number" min="1" value={z} onChange={(e) => setZ(+e.target.value)} style={{ width: 64 }} /> Ω</label>
+        <label>Sens: <input type="number" value={sens} onChange={(e) => setSens(+e.target.value)} style={{ width: 64 }} /> dB/mW</label>
+        <label>SPL: <input type="number" value={spl} onChange={(e) => setSpl(+e.target.value)} style={{ width: 64 }} /> dB</label>
       </div>
       <p className="hint">Required: <b>{r.mw} mW</b> @ {z}Ω = {r.volts} V ({r.dbu} dBu)</p>
       <p className="hint">Rule of thumb: amp should have ≥{Math.ceil(r.mw * 5)} mW headroom (5×)</p>

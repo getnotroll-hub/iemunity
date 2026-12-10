@@ -23,6 +23,12 @@ const BROWSER_HEADERS = {
   'Referer': 'https://crinacle.com/graphing/'
 }
 
+// fetch dengan timeout — tanpa ini, network yang tergantung akan bekukan "Loading database" selamanya
+const fetchT = (url, opts = {}, ms = 20000) => fetch(url, { ...opts, signal: AbortSignal.timeout(ms) })
+
+// sumber yang gagal di-refresh (offline) — dilaporkan ke renderer selepas Refresh
+const offlineSources = new Set()
+
 // rig -> { bookUrl, dataDir } on crinacle.com
 // NOTE: GRAS 43AG-7 & EARS+711 (headphones) data tidak publicly accessible (403/404
 // tanpa session premium crinacle) — hanya IEM rigs yang disokong
@@ -50,10 +56,10 @@ function getAutoeqIndex() {
 
 // fetch AutoEq measurement file listing dari GitHub (1 API call) & rebuild index
 async function refreshAutoeqIndex() {
-  const r = await fetch('https://api.github.com/repos/jaakkopasanen/AutoEq/git/trees/master?recursive=1', {
+  const r = await fetchT('https://api.github.com/repos/jaakkopasanen/AutoEq/git/trees/master?recursive=1', {
     headers: { 'User-Agent': 'IEMunity/1.1.0' }
-  })
-  if (!r.ok) throw new Error(`GitHub API ${r.status} (rate limit? cuba lagi nanti)`)
+  }, 45000)
+  if (!r.ok) throw new Error(`GitHub API ${r.status} (rate limit? try again later)`)
   const j = await r.json()
   if (j.truncated) throw new Error('GitHub tree truncated — index tidak lengkap')
   const rigMap = {
@@ -99,12 +105,13 @@ async function getSquigBooks() {
     SQUIG_SITES.map(async (site) => {
       let book = null
       try {
-        const r = await fetch(site.url + 'data/phone_book.json', { headers: BROWSER_HEADERS })
+        const r = await fetchT(site.url + 'data/phone_book.json', { headers: BROWSER_HEADERS })
         if (!r.ok) throw new Error(String(r.status))
         book = await r.json()
         writeJsonCache(`book_squig_${site.name}`, book)
       } catch (_) {
         // offline fallback: cached phone book
+        offlineSources.add(`squig.link/${site.name}`)
         book = readJsonCache(`book_squig_${site.name}`)
       }
       if (!book) return { site, models: [] }
@@ -156,7 +163,18 @@ function parseAutoeqCsv(content) {
   return points
 }
 
-let phoneBooksCache = null
+let phoneBooksPromise = null
+
+// baca cache measurement; fail rosak dibuang supaya dimuat turun semula (bukan crash selamanya)
+function readPointsCache(file) {
+  if (!fs.existsSync(file)) return null
+  try {
+    const pts = JSON.parse(fs.readFileSync(file, 'utf-8'))
+    if (Array.isArray(pts) && pts.length) return pts
+  } catch (_) {}
+  try { fs.rmSync(file) } catch (_) {}
+  return null
+}
 
 function readJsonCache(key) {
   try {
@@ -172,23 +190,30 @@ function writeJsonCache(key, data) {
   } catch (_) {}
 }
 
-async function getPhoneBooks() {
-  if (phoneBooksCache) return phoneBooksCache
-  phoneBooksCache = {}
-  await Promise.all(
-    Object.entries(CRINACLE_SOURCES).map(async ([rig, src]) => {
-      try {
-        const r = await fetch(src.bookUrl, { headers: BROWSER_HEADERS })
-        if (!r.ok) throw new Error(`HTTP ${r.status}`)
-        phoneBooksCache[rig] = await r.json()
-        writeJsonCache(`book_crinacle_${rig}`, phoneBooksCache[rig])
-      } catch (e) {
-        // offline fallback: cached phone book dari run sebelumnya
-        phoneBooksCache[rig] = readJsonCache(`book_crinacle_${rig}`) || []
-      }
-    })
-  )
-  return phoneBooksCache
+// Cache PROMISE (bukan hasil separuh siap) — panggilan serentak (StrictMode / refresh) kongsi satu fetch
+// dan tak pernah dapat objek kosong separuh jalan.
+function getPhoneBooks() {
+  if (!phoneBooksPromise) {
+    phoneBooksPromise = (async () => {
+      const books = {}
+      await Promise.all(
+        Object.entries(CRINACLE_SOURCES).map(async ([rig, src]) => {
+          try {
+            const r = await fetchT(src.bookUrl, { headers: BROWSER_HEADERS })
+            if (!r.ok) throw new Error(`HTTP ${r.status}`)
+            books[rig] = await r.json()
+            writeJsonCache(`book_crinacle_${rig}`, books[rig])
+          } catch (e) {
+            // offline fallback: cached phone book dari run sebelumnya
+            offlineSources.add(`crinacle/${rig}`)
+            books[rig] = readJsonCache(`book_crinacle_${rig}`) || []
+          }
+        })
+      )
+      return books
+    })()
+  }
+  return phoneBooksPromise
 }
 
 function bookToModels(book, rig) {
@@ -221,7 +246,7 @@ function bookToModels(book, rig) {
 }
 
 async function fetchWithHeaders(url) {
-  const res = await fetch(url, { headers: BROWSER_HEADERS })
+  const res = await fetchT(url, { headers: BROWSER_HEADERS })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.text()
 }
@@ -300,12 +325,19 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 700,
     title: 'IEMunity',
+    backgroundColor: '#0f1114', // elak kelip putih sebelum renderer siap
     icon: join(__dirname, '../../build/icon.png'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false
     }
+  })
+  // Fail yang di-drop di luar zon drop (cth. atas sidebar) akan NAVIGATE window ke fail itu
+  // dan hilangkan seluruh state — sekat. Reload ke URL yang sama masih dibenarkan.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (e, navUrl) => {
+    if (navUrl !== win.webContents.getURL()) e.preventDefault()
   })
   if (process.env['ELECTRON_RENDERER_URL']) {
     win.loadURL(process.env['ELECTRON_RENDERER_URL'])
@@ -347,26 +379,21 @@ app.on('window-all-closed', () => {
 })
 
 ipcMain.handle('db-refresh', async () => {
-  // invalidate in-memory caches & delete cached phone books — next db-index call
-  // akan re-fetch semuanya online
-  phoneBooksCache = null
+  // JANGAN padam cache phone book dulu — kalau offline, fetch gagal dan database jadi kosong.
+  // Fetch berjaya akan overwrite cache; gagal = kekal guna cache lama.
+  phoneBooksPromise = null
   squigBooksCache = null
-  let removed = 0
-  for (const f of fs.readdirSync(CACHE_DIR)) {
-    if (f.startsWith('book_')) {
-      fs.rmSync(join(CACHE_DIR, f))
-      removed++
-    }
-  }
-  // trigger re-fetch sekarang
+  offlineSources.clear()
   await getPhoneBooks()
   await getSquigBooks()
   // refresh AutoEq index online (kalau GitHub API rate-limit, bundled index kekal)
   let autoeqCount = null
   try {
     autoeqCount = await refreshAutoeqIndex()
-  } catch (_) {}
-  return { removed, autoeqCount }
+  } catch (_) {
+    offlineSources.add('AutoEq (GitHub)')
+  }
+  return { autoeqCount, failed: [...offlineSources] }
 })
 
 ipcMain.handle('db-clear-measurement-cache', async () => {
@@ -410,15 +437,18 @@ ipcMain.handle('db-index', async () => {
 })
 
 ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
+  // Entri crinacle tiada `source`. Kalau nama+rig sama wujud juga dalam AutoEq (rig '711' dikongsi),
+  // lookup tanpa source dulu-dulu padan AutoEq yang salah. Jadi: tiada source → cuba crinacle dulu.
+  const books = await getPhoneBooks()
+  const crinModel = !source && books[rig] ? bookToModels(books[rig], rig).find((x) => x.name === name) : null
+
   // community AutoEq source? (source disambiguates duplicate name+rig entries)
-  const aq = getAutoeqIndex().find((x) => x.name === name && x.rig === rig && (source ? x.source === source : true))
+  const aq = crinModel ? null : getAutoeqIndex().find((x) => x.name === name && x.rig === rig && (source ? x.source === source : true))
   if (aq) {
     const cacheKey = `autoeq_${aq.source}_${aq.form}_${aq.file}`.replace(/[^a-zA-Z0-9_-]/g, '_')
     const cacheFile = join(CACHE_DIR, cacheKey + '.json')
-    if (fs.existsSync(cacheFile)) {
-      const points = JSON.parse(fs.readFileSync(cacheFile, 'utf-8'))
-      return { AVG: points }
-    }
+    const cachedPts = readPointsCache(cacheFile)
+    if (cachedPts) return { AVG: cachedPts }
     const src = aq
     const tryUrls = [
       AUTOEQ_RAW(src.source, src.form, src.file),
@@ -439,7 +469,7 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
   }
 
   // squig.link partner site?
-  const squig = await getSquigBooks()
+  const squig = crinModel ? [] : await getSquigBooks()
   for (const { site, models: sm } of squig) {
     if (source && site.name !== source) continue
     const sq = sm.find((x) => x.name === name)
@@ -448,10 +478,8 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
     for (const ch of ['L', 'R']) {
       const cacheKey = `squig_${site.name}_${sq.file}_${ch}`.replace(/[^a-zA-Z0-9_-]/g, '_')
       const cacheFile = join(CACHE_DIR, cacheKey + '.json')
-      let points
-      if (fs.existsSync(cacheFile)) {
-        points = JSON.parse(fs.readFileSync(cacheFile, 'utf-8'))
-      } else {
+      let points = readPointsCache(cacheFile)
+      if (!points) {
         const url = site.url + 'data/' + encodeURIComponent(`${sq.file} ${ch}.txt`)
         try {
           const text = await fetchWithHeaders(url)
@@ -466,11 +494,9 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
     if (out.L || out.R) return out
   }
 
-  const books = await getPhoneBooks()
   const book = books[rig]
   if (!book) throw new Error('Unknown rig')
-  const models = bookToModels(book, rig)
-  const m = models.find((x) => x.name === name)
+  const m = crinModel || bookToModels(book, rig).find((x) => x.name === name)
   if (!m) throw new Error('Model not found')
   const out = {}
   const urlBase = CRINACLE_SOURCES[rig].urlBase
@@ -478,10 +504,8 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
     for (const ch of ['L', 'R']) {
       const cacheKey = `${rig}_${fileName}_${ch}`.replace(/[^a-zA-Z0-9_-]/g, '_')
       const cacheFile = join(CACHE_DIR, cacheKey + '.json')
-      let points
-      if (fs.existsSync(cacheFile)) {
-        points = JSON.parse(fs.readFileSync(cacheFile, 'utf-8'))
-      } else {
+      let points = readPointsCache(cacheFile)
+      if (!points) {
         points = await fetchMeasurementFile(urlBase, fileName, ch)
         if (points) fs.writeFileSync(cacheFile, JSON.stringify(points))
       }
@@ -501,7 +525,10 @@ ipcMain.handle('update-check', async () => {
     const result = await autoUpdater.checkForUpdates()
     const current = app.getVersion()
     const latest = result?.updateInfo?.version
-    if (latest && latest !== current) {
+    // guna keputusan semver electron-updater — `latest !== current` tersilap tawar "update" bila
+    // versi pasang lebih baru daripada release (cth. build dev/pre-release)
+    const newer = result?.isUpdateAvailable ?? (latest && latest !== current)
+    if (latest && newer) {
       return { available: true, current, latest, notes: (result.updateInfo.releaseNotes || '').toString().slice(0, 500) }
     }
     return { available: false, current, latest: latest || current }
@@ -549,7 +576,10 @@ ipcMain.handle('import-file', async () => {
 })
 
 ipcMain.handle('import-url', async (_event, url) => {
-  const res = await fetch(url)
+  let parsed
+  try { parsed = new URL(url) } catch (_) { throw new Error('Invalid URL') }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Only http(s) URLs are supported')
+  const res = await fetchT(url, {}, 20000)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const content = await res.text()
   const clean = url.split(/[?#]/)[0]
@@ -567,19 +597,26 @@ ipcMain.handle('save-preset', async (_event, data) => {
   return true
 })
 
+// dipakai untuk import preset JSON DAN fail EQ teks (.txt/.parametric) — filter asal "json sahaja"
+// menyebabkan "Import EQ" tak boleh pilih fail EQ langsung
 ipcMain.handle('load-preset', async () => {
   const result = await dialog.showOpenDialog({
     properties: ['openFile'],
-    filters: [{ name: 'Preset', extensions: ['json'] }]
+    filters: [
+      { name: 'Preset / EQ files', extensions: ['json', 'txt', 'parametric', 'csv'] },
+      { name: 'All files', extensions: ['*'] }
+    ]
   })
   if (result.canceled || result.filePaths.length === 0) return null
   return fs.readFileSync(result.filePaths[0], 'utf-8')
 })
 
 ipcMain.handle('save-text', async (_e, defaultName, data) => {
+  // filter ikut sambungan nama default (csv/json/parametric/txt) — dulu semua dipaksa "txt"
+  const ext = (String(defaultName).split('.').pop() || 'txt').toLowerCase()
   const result = await dialog.showSaveDialog({
     defaultPath: defaultName,
-    filters: [{ name: 'Text', extensions: ['txt'] }, { name: 'Graphic EQ param', extensions: ['txt'] }]
+    filters: [{ name: `${ext.toUpperCase()} file`, extensions: [ext] }, { name: 'All files', extensions: ['*'] }]
   })
   if (result.canceled || !result.filePath) return false
   fs.writeFileSync(result.filePath, data, 'utf-8')
