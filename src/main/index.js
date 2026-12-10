@@ -27,7 +27,17 @@ const BROWSER_HEADERS = {
 const fetchT = (url, opts = {}, ms = 20000) => fetch(url, { ...opts, signal: AbortSignal.timeout(ms) })
 
 // sumber yang gagal di-refresh (offline) — dilaporkan ke renderer selepas Refresh
-const offlineSources = new Set()
+const offlineSources = new Map() // nama sumber → sebab ringkas
+
+// Sebab kegagalan yang boleh dibaca (dulu hanya "unreachable" tanpa petunjuk — tak dapat bezakan offline, DNS, firewall, sijil, rate limit)
+function reasonOf(e) {
+  if (!e) return 'unknown error'
+  if (e.name === 'TimeoutError' || e.name === 'AbortError') return 'timed out'
+  // sambungan ditolak/IPv4+IPv6 gagal dibungkus dalam AggregateError (cause.errors[]) — ambil kod sebenar
+  const code = e.cause && (e.cause.code || (Array.isArray(e.cause.errors) && e.cause.errors[0] && e.cause.errors[0].code) || e.cause.errno)
+  if (code) return String(code) // ENOTFOUND (DNS), ECONNREFUSED, ETIMEDOUT, CERT_*, UND_ERR_CONNECT_TIMEOUT …
+  return String(e.message || e).slice(0, 70)
+}
 
 // rig -> { bookUrl, dataDir } on crinacle.com
 // NOTE: GRAS 43AG-7 & EARS+711 (headphones) data tidak publicly accessible (403/404
@@ -54,37 +64,58 @@ function getAutoeqIndex() {
   }
 }
 
-// fetch AutoEq measurement file listing dari GitHub (1 API call) & rebuild index
-async function refreshAutoeqIndex() {
-  const r = await fetchT('https://api.github.com/repos/jaakkopasanen/AutoEq/git/trees/master?recursive=1', {
-    headers: { 'User-Agent': 'IEMunity/1.1.0' }
+// Index AutoEq: GitHub `git/trees/master?recursive=1` KINI DIPOTONG (truncated:true, ~52k entri daripada >100k) —
+// pendekatan lama sentiasa gagal dengan "tree truncated". Penyelesaian: senarai sumber (1 panggilan) kemudian
+// satu pokok rekursif PER sumber (~25 panggilan; had tanpa auth 60/jam). Sumber yang gagal mengekalkan entri lama.
+const AUTOEQ_RIG_MAP = {
+  'Super Review': '5128-ish', 'oratory1990': 'HMS II.3', 'Kazi': '711', 'Fahryst': '711',
+  'Bakkwatan': '711', 'Filk': '711', 'Harpo': '711', 'HypetheSonics': '711', 'kr0mka': '711',
+  'freeryder05': '711', 'Jaytiss': '711', 'RikudouGoku': '711', "Ted's Squig Hoard": '711',
+  'ToneDeafMonk': '711', 'DHRME': '711', 'Auriculares Argentina': '711', 'Hi End Portable': '711',
+  'Kuulokenurkka': '711', 'Rtings': 'Rtings', 'rtings': 'Rtings', 'Innerfidelity': 'Innerfidelity',
+  'Headphone.com Legacy': 'Headphone.com', 'Regan Cipher': '711'
+}
+
+async function ghApi(path) {
+  const r = await fetchT(`https://api.github.com/repos/jaakkopasanen/AutoEq/${path}`, {
+    headers: { 'User-Agent': 'IEMunity', Accept: 'application/vnd.github+json' }
   }, 45000)
-  if (!r.ok) throw new Error(`GitHub API ${r.status} (rate limit? try again later)`)
-  const j = await r.json()
-  if (j.truncated) throw new Error('GitHub tree truncated — index tidak lengkap')
-  const rigMap = {
-    'Super Review': '5128-ish', 'oratory1990': 'HMS II.3', 'Kazi': '711', 'Fahryst': '711',
-    'Bakkwatan': '711', 'Filk': '711', 'Harpo': '711', 'HypetheSonics': '711', 'kr0mka': '711',
-    'freeryder05': '711', 'Jaytiss': '711', 'RikudouGoku': '711', "Ted's Squig Hoard": '711',
-    'ToneDeafMonk': '711', 'DHRME': '711', 'Auriculares Argentina': '711', 'Hi End Portable': '711',
-    'Kuulokenurkka': '711', 'Rtings': 'Rtings', 'rtings': 'Rtings', 'Innerfidelity': 'Innerfidelity',
-    'Headphone.com Legacy': 'Headphone.com', 'Regan Cipher': '711'
-  }
+  if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? `GitHub rate limit (HTTP ${r.status}) — try again in an hour` : `GitHub API HTTP ${r.status}`)
+  return r.json()
+}
+
+async function refreshAutoeqIndex() {
+  const root = await ghApi('git/trees/master')
+  const measurements = root.tree.find((t) => t.path === 'measurements' && t.type === 'tree')
+  if (!measurements) throw new Error('AutoEq repository layout changed (no measurements folder)')
+  const sources = (await ghApi(`git/trees/${measurements.sha}`)).tree.filter((t) => t.type === 'tree' && t.path !== 'crinacle') // crinacle: phone book sendiri
+  const previous = getAutoeqIndex()
   const models = []
-  for (const t of j.tree) {
-    if (t.type !== 'blob') continue
-    const m = t.path.match(/^measurements\/(.+)\/data\/(in-ear|over-ear|earbud)\/(.+)\.csv$/)
-    if (!m) continue
-    const source = m[1]
-    const form = m[2]
-    const name = m[3]
-    if (source === 'crinacle') continue // crinacle di-handle phone book sendiri
-    const words = name.split(' ')
-    const brand = words[0].length <= 2 && words.length > 1 ? words.slice(0, 2).join(' ') : words[0]
-    models.push({ name, rig: rigMap[source] || '711', brand, source, form, file: name + '.csv' })
+  const failedSources = []
+  let firstError = null
+  for (const src of sources) {
+    try {
+      const j = await ghApi(`git/trees/${src.sha}?recursive=1`)
+      if (j.truncated) throw new Error('listing truncated')
+      for (const t of j.tree) {
+        if (t.type !== 'blob') continue
+        const m = t.path.match(/^data\/(in-ear|over-ear|earbud)\/(.+)\.csv$/)
+        if (!m) continue
+        const name = m[2]
+        const words = name.split(' ')
+        const brand = words[0].length <= 2 && words.length > 1 ? words.slice(0, 2).join(' ') : words[0]
+        models.push({ name, rig: AUTOEQ_RIG_MAP[src.path] || '711', brand, source: src.path, form: m[1], file: name + '.csv' })
+      }
+    } catch (e) {
+      failedSources.push(src.path)
+      firstError = firstError || e
+    }
   }
+  if (!models.length) throw firstError || new Error('No AutoEq measurements found')
+  // sumber yang gagal: kekalkan entri sebelumnya supaya satu kegagalan tak membuang berpuluh-puluh ribu model
+  for (const m of previous) if (failedSources.includes(m.source)) models.push(m)
   writeJsonCache('autoeq_index', models)
-  return models.length
+  return { count: models.length, failedSources, firstError }
 }
 
 // squig.link partner sites — phone book + REW-style txt measurements
@@ -109,9 +140,9 @@ async function getSquigBooks() {
         if (!r.ok) throw new Error(String(r.status))
         book = await r.json()
         writeJsonCache(`book_squig_${site.name}`, book)
-      } catch (_) {
+      } catch (squigErr) {
         // offline fallback: cached phone book
-        offlineSources.add(`squig.link/${site.name}`)
+        offlineSources.set(`squig.link/${site.name}`, reasonOf(squigErr))
         book = readJsonCache(`book_squig_${site.name}`)
       }
       if (!book) return { site, models: [] }
@@ -205,7 +236,7 @@ function getPhoneBooks() {
             writeJsonCache(`book_crinacle_${rig}`, books[rig])
           } catch (e) {
             // offline fallback: cached phone book dari run sebelumnya
-            offlineSources.add(`crinacle/${rig}`)
+            offlineSources.set(`crinacle/${rig}`, reasonOf(e))
             books[rig] = readJsonCache(`book_crinacle_${rig}`) || []
           }
         })
@@ -391,12 +422,16 @@ ipcMain.handle('db-refresh', async () => {
   // refresh AutoEq index online (kalau GitHub API rate-limit, bundled index kekal)
   let autoeqCount = null
   try {
-    autoeqCount = await refreshAutoeqIndex()
-  } catch (_) {
-    offlineSources.add('AutoEq (GitHub)')
+    const r = await refreshAutoeqIndex()
+    autoeqCount = r.count
+    if (r.failedSources.length) offlineSources.set(`AutoEq (${r.failedSources.length} sources kept from cache)`, reasonOf(r.firstError))
+  } catch (e) {
+    offlineSources.set('AutoEq (GitHub)', reasonOf(e))
   }
-  return { autoeqCount, failed: [...offlineSources] }
+  return { autoeqCount, failed: [...offlineSources].map(([name, why]) => `${name} — ${why}`) }
 })
+
+ipcMain.handle('db-status', () => ({ failed: [...offlineSources].map(([name, why]) => `${name} — ${why}`) }))
 
 ipcMain.handle('db-clear-measurement-cache', async () => {
   let removed = 0

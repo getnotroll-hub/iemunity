@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   dbRefresh: () => ipcRenderer.invoke('db-refresh'),
   dbClearMeasurementCache: () => ipcRenderer.invoke('db-clear-measurement-cache'),
   dbCacheInfo: () => ipcRenderer.invoke('db-cache-info'),
+  dbStatus: () => ipcRenderer.invoke('db-status'),
   importFile: () => ipcRenderer.invoke('import-file'),
   importUrl: (url) => ipcRenderer.invoke('import-url', url),
   savePreset: (data) => ipcRenderer.invoke('save-preset', data),
