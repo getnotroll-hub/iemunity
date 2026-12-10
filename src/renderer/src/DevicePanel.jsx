@@ -230,10 +230,12 @@ function WalkplayExtras({ device, onLog }) {
           {/* DAC Filter */}
           <div className="extras-row">
             <span className="extras-label">DAC Filter</span>
-            <select value={dacFilter ?? ''} onChange={(e) => setDacFilter(e.target.value)}>
+            <select value={dacFilter ?? ''} onChange={(e) => setDacFilter(e.target.value)} aria-label="DAC filter">
+              {dacFilter === null && <option value="" disabled>Reading…</option>}
               {DAC_FILTERS.map((f) => <option key={f} value={f}>{f}</option>)}
             </select>
-            <button onClick={() => apply('DAC filter', [WP.WRITE, WP.CMD.DAC_FILTER, 0x01, DAC_FILTER_NUM[dacFilter]], dacFilter, setDacFilter)}>Apply</button>
+            {/* dacFilter null (bacaan device timeout) → DAC_FILTER_NUM[null] = undefined → menulis nilai 0 ke device. Sekat. */}
+            <button disabled={!DAC_FILTER_NUM[dacFilter]} title={DAC_FILTER_NUM[dacFilter] ? '' : 'Pick a filter first'} onClick={() => apply('DAC filter', [WP.WRITE, WP.CMD.DAC_FILTER, 0x01, DAC_FILTER_NUM[dacFilter]], dacFilter, setDacFilter)}>Apply</button>
           </div>
 
           {/* Gain Mode */}
@@ -296,7 +298,7 @@ function WalkplayExtras({ device, onLog }) {
   )
 }
 
-export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onConstraintsChange }) {
+export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onConstraintsChange, onRegisterPush }) {
   const [connected, setConnected] = useState(null)
   const [status, setStatus] = useState('')
   const [slot, setSlot] = useState(-1)
@@ -360,7 +362,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       await device.open()
       const matched = matchHidDevice(device.vendorId, device.productId, device.productName)
       if (!matched) {
-        setStatus(`Device not supported: "${device.productName}" VID 0x${device.vendorId.toString(16)} PID 0x${device.productId.toString(16)} — beritahu saya VID/PID ini untuk tambah support`)
+        setStatus(`Device not supported: "${device.productName}" VID 0x${device.vendorId.toString(16)} PID 0x${device.productId.toString(16)} — report this VID/PID to request support`)
         await device.close()
         return
       }
@@ -368,6 +370,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       devRef.current = { rawDevice: device, ...matched, constraints: resolveConstraints(matched.modelConfig) }
       const displayName = matched.model !== device.productName ? `${matched.model} (${device.productName})` : matched.model
       setConnected({ name: displayName, manufacturer: matched.manufacturer, constraints: devRef.current.constraints, slots: matched.modelConfig.availableSlots || [] })
+      if (onConstraintsChange) onConstraintsChange({ model: matched.model, ...devRef.current.constraints })
       setSlot(matched.modelConfig.firstWritableEQSlot ?? 0)
       setStatus(`Connected: ${displayName} (${matched.manufacturer})`)
     } catch (e) {
@@ -477,6 +480,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
         await disconnect()
       }
     } catch (e) {
+      pushFailedRef.current = true
       setStatus(`Push failed: ${e.message}`)
     }
     setBusy(false)
@@ -532,17 +536,59 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
     }
   }
 
+  // Setiap pushXxx menangkap ralatnya sendiri & papar status — jadi `push` dulu SENTIASA pulang true
+  // ("✓ EQ applied to device" walaupun gagal). Kini handler menanda pushFailedRef bila gagal.
+  const pushFailedRef = useRef(false)
   const push = async () => {
     const d = devRef.current
-    if (!d) return
-    if (d.handler === 'fiio') return pushFiio()
-    if (d.handler === 'walkplay') return pushWalkplay()
-    if (d.handler === 'ktmicro') return pushKtmicro()
-    if (d.handler === 'moondrop') return pushMoondrop()
-    if (d.handler === 'fosi') return pushFosi()
-    if (d.serial && d.handler === 'jdslabs') return pushJds()
-    setStatus(`Push not yet implemented for handler: ${d.handler}`)
+    if (!d) return false
+    if (busy) { setStatus('Device is busy — wait for the current operation to finish'); return false } // elak dua push bertindih (butang "Apply to device" di tab EQ tak disabled)
+    pushFailedRef.current = false
+    const fn =
+      d.handler === 'fiio' ? pushFiio
+      : d.handler === 'walkplay' ? pushWalkplay
+      : d.handler === 'ktmicro' ? pushKtmicro
+      : d.handler === 'moondrop' ? pushMoondrop
+      : d.handler === 'fosi' ? pushFosi
+      : (d.serial && d.handler === 'jdslabs') ? pushJds
+      : null
+    if (!fn) {
+      setStatus(`Push not yet implemented for handler: ${d.handler}`)
+      return false
+    }
+    try {
+      await fn()
+      return !pushFailedRef.current
+    } catch (e) {
+      return false
+    }
   }
+
+  // expose push function ke App (untuk "Apply to Device" button)
+  const pushFnRef = useRef(null)
+  pushFnRef.current = push
+  useEffect(() => {
+    if (onRegisterPush) onRegisterPush(() => pushFnRef.current?.() ?? false)
+  }, [onRegisterPush])
+
+  // Device dicabut: dulu UI kekal "Connected" dan setiap Push gagal dengan ralat samar.
+  useEffect(() => {
+    const onGone = (e) => {
+      const d = devRef.current
+      const gone = e.device || e.target
+      if (d && (d.rawDevice === gone)) {
+        devRef.current = null
+        setConnected(null)
+        setBusy(false)
+        if (onConstraintsChange) onConstraintsChange(null)
+        setStatus('Device was unplugged')
+      }
+    }
+    const subs = [navigator.hid, navigator.serial].filter(Boolean)
+    subs.forEach((s) => s.addEventListener('disconnect', onGone))
+    return () => subs.forEach((s) => s.removeEventListener('disconnect', onGone))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const pull = async () => {
     const d = devRef.current
@@ -618,6 +664,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       setStatus(`Pushed ${active.length} filters to ${d.model}`)
       if (mc.disconnectOnSave) await sleep(300)
     } catch (e) {
+      pushFailedRef.current = true
       setStatus(`KT Micro push failed: ${e.message}`)
     }
     setBusy(false)
@@ -701,6 +748,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       await sendReport(device, WP.REPORT_ID, [MD.WRITE, MD.SAVE])
       setStatus(`Pushed ${active.length} filters to ${d.model}`)
     } catch (e) {
+      pushFailedRef.current = true
       setStatus(`Moondrop push failed: ${e.message}`)
     }
     setBusy(false)
@@ -779,6 +827,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       await sleep(50)
       setStatus(`Pushed ${active.length} filters to ${d.model} (slot ${slotId})`)
     } catch (e) {
+      pushFailedRef.current = true
       setStatus(`Fosi push failed: ${e.message}`)
     }
     setBusy(false)
@@ -838,6 +887,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
 
       setStatus(`Pushed ${n} filters to ${d.model} (SchemeNo${mc.schemeNo ?? '?'})`)
     } catch (e) {
+      pushFailedRef.current = true
       setStatus(`Push failed: ${e.message}`)
     }
     setBusy(false)
@@ -906,6 +956,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       await writer.write(new TextEncoder().encode(cmd))
       setStatus(`Pushed ${n} filters to ${d.model}`)
     } catch (e) {
+      pushFailedRef.current = true
       setStatus(`Push failed: ${e.message}`)
     }
     setBusy(false)

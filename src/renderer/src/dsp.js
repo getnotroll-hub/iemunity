@@ -1,6 +1,10 @@
 // DSP: biquad filters, FR computation, AutoEQ optimization
 
 export function biquadCoeffs(type, freq, gainDb, q, fs = 48000) {
+  // Guard input: q=0 / freq=0 / NaN (cth. input number dikosongkan) menghasilkan NaN → graph "NaN" & path rosak
+  freq = Math.min(Math.max(Number.isFinite(+freq) ? +freq : 1000, 1), fs / 2 - 1)
+  gainDb = Number.isFinite(+gainDb) ? +gainDb : 0
+  q = Number.isFinite(+q) && +q > 0.05 ? +q : 0.05
   const A = Math.pow(10, gainDb / 40)
   const w0 = (2 * Math.PI * freq) / fs
   const alpha = Math.sin(w0) / (2 * q)
@@ -112,10 +116,17 @@ export function autoEQ(measurement, target, opts = {}) {
   const offset = interp(measurement, normF) - interp(target, normF)
   const resid = measurement.map(([f, v]) => [f, v - offset - interp(target, f)])
   const filters = []
-  const FREES = [0.65, 0.78, 0.9, 1, 1.12, 1.28, 1.45]  // denser frequency multipliers
+  // Q grid dikawal: max 5 untuk treble (Q=8 terlalu tajam/harsh), mids boleh sampai 6
+  const FREES = [0.65, 0.78, 0.9, 1, 1.12, 1.28, 1.45]
   const GAINS = [1, 0.85, 0.7, 0.55]
-  const Qs = [0.6, 1, 1.8, 3, 5, 8]
   const TYPES = ['PK', 'LSQ', 'HSQ']
+  const qGridFor = (freq) => {
+    // treble tinggi (>4kHz): hadkan Q 4 — elak filter sempit yang harsh
+    if (freq > 4000) return [0.6, 1, 1.8, 3, 4]
+    // bass rendah (<200Hz): Q rendah untuk shelf smooth
+    if (freq < 200) return [0.6, 0.9, 1.4, 2]
+    return [0.6, 1, 1.8, 3, 5]
+  }
 
   for (let i = 0; i < maxFilters; i++) {
     // find worst residual point — weighted by hearing profile & mids
@@ -141,21 +152,25 @@ export function autoEQ(measurement, target, opts = {}) {
       for (const gainMul of GAINS) {
         const gain = worstVal * gainMul
         if (Math.abs(gain) > gainMax) continue
-        for (const q of Qs) {
+        for (const q of qGridFor(fc)) {
           for (const type of TYPES) {
-            const gain2 = type === 'PK' ? gain : gain
+            // shelf hanya relevan di hujung spektrum — elak shelf di mids
+            if (type === 'LSQ' && fc > 500) continue
+            if (type === 'HSQ' && fc < 4000) continue
             const cand = {
               type,
               freq: Math.round(fc * 10) / 10,
-              gain: Math.round(Math.min(gainMax, Math.max(-gainMax, -gain2)) * 10) / 10,
+              gain: Math.round(Math.min(gainMax, Math.max(-gainMax, -gain)) * 10) / 10,
               q,
               enabled: true
             }
             let err = 0
             let wsum = 0
+            // coeffs dikira SEKALI per calon (dulu dikira semula untuk setiap titik resid — ~4x lebih perlahan)
+            const co = biquadCoeffs(type, cand.freq, cand.gain, cand.q, fs)
             for (const [f, v] of resid) {
               if (f < freqMin * 0.7 || f > freqMax * 1.3) continue
-              const corr = v + biquadDb(biquadCoeffs(type, cand.freq, cand.gain, cand.q, fs), f, fs)
+              const corr = v + biquadDb(co, f, fs)
               const w = (f < 200 ? 0.5 : f > 8000 ? 0.5 : 1) * hearingWeight(f, hearingProfile)
               err += w * corr * corr
               wsum += w
@@ -171,22 +186,74 @@ export function autoEQ(measurement, target, opts = {}) {
     }
     if (!best) break
     filters.push(best)
+    const bestCo = biquadCoeffs(best.type, best.freq, best.gain, best.q, fs)
     for (const p of resid) {
-      p[1] += biquadDb(biquadCoeffs(best.type, best.freq, best.gain, best.q, fs), p[0], fs)
+      p[1] += biquadDb(bestCo, p[0], fs)
     }
   }
   return filters
 }
 
-export function calcPreamp(filters) {
+// Boost puncak (dB) rantai filter merentasi 20Hz–20kHz — asas pre-amp & ramalan clipping
+export function eqPeakBoostDb(filters) {
   let maxBoost = 0
-  const pts = []
-  for (let f = 20; f <= 20000; f *= 1.02) pts.push(f)
-  for (const f of pts) {
+  for (let f = 20; f <= 20000; f *= 1.02) {
     const db = filterChainDb(filters, f)
     if (db > maxBoost) maxBoost = db
   }
-  return -Math.ceil(maxBoost * 10) / 10
+  return maxBoost
+}
+
+export function calcPreamp(filters) {
+  return -Math.ceil(eqPeakBoostDb(filters) * 10) / 10
+}
+
+// Purata anjakan aras (dB) EQ + pre-amp merentasi 100Hz–8kHz (grid log = berat bersamaan dengan pink noise/muzik).
+// Digunakan untuk LEVEL-MATCH A/B: versi bypass dinaikkan/diturunkan sebanyak ini supaya sama kuat dengan versi EQ.
+// (Tanpa ini, versi EQ — yang dipotong pre-amp — sentiasa lebih perlahan dan "kalah" dalam ujian dengar.)
+export function eqMeanDb(filters, preamp = 0) {
+  let sum = 0
+  let n = 0
+  for (let f = 100; f <= 8000; f *= 1.05) {
+    sum += filterChainDb(filters, f)
+    n++
+  }
+  return (n ? sum / n : 0) + (preamp || 0)
+}
+
+// Nama jenis filter AutoEq/Poweramp/Neutron: LSC/HSC (bukan LSQ/HSQ)
+const AUTOEQ_TYPE = { PK: 'PK', LSQ: 'LSC', HSQ: 'HSC' }
+export function eqToAutoEqParametric(filters, preamp) {
+  let out = `Preamp: ${(preamp || 0).toFixed(1)} dB\n`
+  let n = 0
+  for (const f of filters) {
+    if (f.enabled === false) continue
+    n++
+    out += `Filter ${n}: ON ${AUTOEQ_TYPE[f.type] || 'PK'} Fc ${(+f.freq).toFixed(0)} Hz Gain ${(+f.gain).toFixed(1)} dB Q ${(+f.q).toFixed(2)}\n`
+  }
+  return out
+}
+
+// Anggaran KASAR perbezaan rig (5128 tolak 711), dB. Sumber: corak umum — pinna 5128 lebih "hidup" di 2–5k dan
+// 7–10k. BUKAN kalibrasi tepat; hanya untuk meredakan salah-tafsir ketara. Sahkan dengan telinga.
+const RIG_5128_MINUS_711 = [[20, 0], [500, 0], [1000, 0], [2000, 1], [3000, 2], [4500, 1], [6000, 2], [8000, 4], [10000, 3], [14000, 1], [20000, 0]]
+export function rigOffsetDb(fromRig, toRig, f) {
+  if (fromRig === toRig || (fromRig !== '5128' && fromRig !== '711') || (toRig !== '5128' && toRig !== '711')) return 0
+  const t = RIG_5128_MINUS_711
+  let v = t[t.length - 1][1]
+  if (f <= t[0][0]) v = t[0][1]
+  else {
+    for (let i = 1; i < t.length; i++) {
+      if (f <= t[i][0]) {
+        const [f0, v0] = t[i - 1]
+        const [f1, v1] = t[i]
+        v = v0 + ((Math.log(f) - Math.log(f0)) / (Math.log(f1) - Math.log(f0))) * (v1 - v0)
+        break
+      }
+    }
+  }
+  // 5128→711: tolak; 711→5128: tambah
+  return fromRig === '5128' ? -v : v
 }
 
 export function eqToText(filters, preamp) {
@@ -209,12 +276,16 @@ export function parseEqText(text) {
     const fc = line.match(/Fc\s+([\d.]+)\s*Hz/i)
     const g = line.match(/Gain\s+(-?[\d.]+)\s*dB/i)
     const q = line.match(/Q\s+([\d.]+)/i)
-    const typeM = line.match(/\b(PK|LSQ|HSQ)\b/i)
+    const typeM = line.match(/\b(PK|LSQ|HSQ|LSC|HSC|LS|HS|LPQ|HPQ)\b/i)
     const on = /\bON\b/i.test(line)
     const off = /\bOFF\b/i.test(line)
     if (fc && g && typeM) {
+      let type = typeM[1].toUpperCase()
+      // normalize APO names → internal names
+      if (type === 'LSC' || type === 'LS') type = 'LSQ'
+      if (type === 'HSC' || type === 'HS') type = 'HSQ'
       filters.push({
-        type: typeM[1].toUpperCase(),
+        type,
         freq: parseFloat(fc[1]),
         gain: parseFloat(g[1]),
         q: q ? parseFloat(q[1]) : 1.41,
@@ -226,17 +297,16 @@ export function parseEqText(text) {
 }
 
 export function graphicEqToText(filters, preamp) {
-  // 127-band graphic EQ for Wavelet
-  const bands = []
+  // Wavelet / Equalizer APO "GraphicEQ" — SATU baris: `GraphicEQ: 20 -1.2; 21 -1.1; ...`
+  // (format lama menulis 127 baris "Filter N: ON PK … Q 4.361" yang Wavelet tak boleh import)
+  // Preamp digabung terus ke dalam gain setiap band sebab format ini tiada baris preamp.
+  const parts = []
   for (let i = 0; i < 127; i++) {
     const f = 20 * Math.pow(1000, i / 126)
-    bands.push([f, filterChainDb(filters, f)])
+    const db = filterChainDb(filters, f) + (preamp || 0)
+    parts.push(`${Math.round(f)} ${db.toFixed(1)}`)
   }
-  let out = `Preamp: ${preamp.toFixed(2)} dB\n`
-  for (const [f, db] of bands) {
-    out += `Filter ${bands.indexOf(bands.find((b) => b[0] === f)) + 1}: ON PK Fc ${f.toFixed(1)} Hz Gain ${db.toFixed(2)} dB Q 4.361\n`
-  }
-  return out
+  return `GraphicEQ: ${parts.join('; ')}\n`
 }
 
 // Sound signature presets — points dari 20Hz-20kHz (log, ~150 points)
@@ -260,25 +330,25 @@ export const SOUND_SIGNATURES = {
     v -= 2 * Math.exp(-Math.pow((Math.log(f / 1000)) / 0.5, 2))
     return v
   }},
-  'Bright': { desc: 'Treble forward, detail maksimum', shape: (f) => {
+  'Bright': { desc: 'Treble forward, maximum detail', shape: (f) => {
     let v = 0
     if (f >= 4000) v += 4 * (Math.log(f / 4000) / Math.log(5))
     if (f < 200) v -= 2
     return v
   }},
-  'Basshead': { desc: 'Sub-bass maksimum', shape: (f) => {
+  'Basshead': { desc: 'Maximum sub-bass', shape: (f) => {
     if (f <= 60) return 10
     if (f < 500) return 10 * Math.max(0, 1 - Math.log(f / 60) / Math.log(500 / 60))
     return 0
   }},
-  'Vocal Forward': { desc: 'Midrange & vocal ke depan', shape: (f) => {
+  'Vocal Forward': { desc: 'Midrange & vocals forward', shape: (f) => {
     let v = 0
     v += 4 * Math.exp(-Math.pow((Math.log(f / 1500)) / 0.45, 2))
     v += 3 * Math.exp(-Math.pow((Math.log(f / 350)) / 0.5, 2))
     if (f <= 80) v -= 1
     return v
   }},
-  'Harman-like Fun': { desc: 'Harman dengan bass boost tambahan', shape: (f) => {
+  'Harman-like Fun': { desc: 'Harman with extra bass boost', shape: (f) => {
     // approx Harman 2019 IE + 3dB bass
     let v = 0
     const harman = (ff) => {

@@ -62,12 +62,12 @@ export function ScorePanel({ curves, targets, selectedTarget }) {
       {curves.map((c) => {
         const r = calcPreferenceScore(c.points, target.points)
         if (!r) return null
-        const color = r.score >= 85 ? '#81c784' : r.score >= 70 ? '#ffd54f' : '#e57373'
+        const tone = r.score >= 85 ? 'good' : r.score >= 70 ? 'mid' : 'low'
         return (
-          <div className="score-row" key={c.name}>
+          <div className="score-row" key={c.id || c.name}>
             <span className="swatch" style={{ background: c.color }} />
             <span className="cname" title={c.name}>{c.name}</span>
-            <span className="score" style={{ color }}>{r.score}</span>
+            <span className={`score ${tone}`} aria-label={`Score ${r.score} out of 100`}>{r.score}</span>
             <span className="rms" title={`RMS deviation, worst ±${r.worst.d.toFixed(1)}dB @ ${Math.round(r.worst.f)}Hz`}>±{r.rms} dB</span>
           </div>
         )
@@ -118,20 +118,20 @@ export function CompareTable({ curves }) {
   return (
     <table className="manage compare">
       <thead>
-        <tr><th>IEM</th><th>Sub-Bass</th><th>Bass</th><th>Mids</th><th>Ear Gain</th><th>Treble</th></tr>
+        <tr><th scope="col">Curve</th><th scope="col" title="20–60 Hz vs 1 kHz">Sub-Bass</th><th scope="col" title="60–250 Hz">Bass</th><th scope="col" title="400–1500 Hz">Mids</th><th scope="col" title="3 kHz vs 1 kHz">Ear Gain</th><th scope="col" title="6–12 kHz">Treble</th></tr>
       </thead>
       <tbody>
         {curves.map((c) => {
           const b = bandLevels(c.points)
           const fmt = (v) => (
-            <span style={{ color: v > 3 ? '#81c784' : v < -3 ? '#e57373' : '#cdd2da' }}>
-              {v > 0 ? '+' : ''}{b ? '' : ''}{v.toFixed(1)}
+            <span className={v > 3 ? 'pos' : v < -3 ? 'neg' : ''}>
+              {v > 0 ? '+' : ''}{v.toFixed(1)}
             </span>
           )
           return (
-            <tr key={c.name}>
-              <td className="cname" style={{ maxWidth: 180 }}>
-                <span className="swatch" style={{ background: c.color, display: 'inline-block' }} /> {c.name}
+            <tr key={c.id || c.name}>
+              <td className="cname" style={{ maxWidth: 180 }} title={c.name}>
+                <span className="swatch" style={{ background: c.color }} /> {c.name}
               </td>
               <td>{fmt(b.subBass)}</td>
               <td>{fmt(b.bass)}</td>
@@ -144,6 +144,88 @@ export function CompareTable({ curves }) {
       </tbody>
     </table>
   )
+}
+
+// ── Perbezaan vs target mengikut band (heatmap) — bukan hanya satu skor ──
+const DEV_BANDS = [[40, 63], [63, 100], [100, 160], [160, 250], [250, 400], [400, 630], [630, 1000], [1000, 1600], [1600, 2500], [2500, 4000], [4000, 6300], [6300, 10000]]
+const fmtHz = (f) => (f >= 1000 ? `${+(f / 1000).toFixed(1)}k` : String(f))
+
+function interpPts(pts, f) {
+  if (f <= pts[0][0]) return pts[0][1]
+  if (f >= pts[pts.length - 1][0]) return pts[pts.length - 1][1]
+  let lo = 0
+  let hi = pts.length - 1
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (pts[mid][0] < f) lo = mid
+    else hi = mid
+  }
+  const [f0, v0] = pts[lo]
+  const [f1, v1] = pts[hi]
+  if (f1 === f0) return v0
+  return v0 + ((Math.log(f) - Math.log(f0)) / (Math.log(f1) - Math.log(f0))) * (v1 - v0)
+}
+
+export function deviationByBand(points, targetPoints) {
+  if (!points || !targetPoints || points.length < 2 || targetPoints.length < 2) return null
+  const offset = interpPts(points, 500) - interpPts(targetPoints, 500) // sama anchor dengan skor
+  return DEV_BANDS.map(([lo, hi]) => {
+    let sum = 0
+    let n = 0
+    for (const [f, v] of points) {
+      if (f >= lo && f < hi) { sum += v - offset - interpPts(targetPoints, f); n++ }
+    }
+    return n ? sum / n : null
+  })
+}
+
+export function DeviationPanel({ curves, targetPoints, targetName }) {
+  if (!targetPoints || !curves.length) return null
+  const rows = curves.map((c) => ({ c, dev: deviationByBand(c.points, targetPoints) })).filter((r) => r.dev)
+  if (!rows.length) return null
+  return (
+    <div className="scorepanel devpanel">
+      <h3>Deviation from {targetName} by band</h3>
+      <div className="dev-grid" role="table" aria-label="Deviation from target by frequency band, in dB">
+        <div className="dev-row dev-head" role="row">
+          <span className="dev-name" role="columnheader" />
+          {DEV_BANDS.map(([lo, hi]) => <span key={lo} role="columnheader" title={`${lo}–${hi} Hz`}>{fmtHz(lo)}</span>)}
+        </div>
+        {rows.map(({ c, dev }) => (
+          <div className="dev-row" role="row" key={c.id || c.name}>
+            <span className="dev-name" role="rowheader" title={c.name}><span className="swatch" style={{ background: c.color }} />{c.name}</span>
+            {dev.map((d, i) => {
+              if (d === null) return <span key={i} className="dev-cell" role="cell">—</span>
+              const a = Math.min(1, Math.abs(d) / 6) * 0.8
+              const bg = d >= 0 ? `rgba(229,115,115,${a.toFixed(2)})` : `rgba(79,150,247,${a.toFixed(2)})`
+              return (
+                <span key={i} className="dev-cell" role="cell" style={{ background: bg }}
+                  title={`${DEV_BANDS[i][0]}–${DEV_BANDS[i][1]} Hz: ${d > 0 ? 'above' : 'below'} target by ${Math.abs(d).toFixed(1)} dB`}>
+                  {d > 0 ? '+' : ''}{d.toFixed(1)}
+                </span>
+              )
+            })}
+          </div>
+        ))}
+      </div>
+      <p className="hint"><span className="dev-key dev-hot" /> above target (too much) · <span className="dev-key dev-cold" /> below target (too little) · aligned at 500 Hz, intensity saturates at ±6 dB</p>
+    </div>
+  )
+}
+
+// Cadangan tag bunyi automatik dari profil band (relatif 1 kHz)
+export function suggestTags(points) {
+  const b = bandLevels(points)
+  const tags = []
+  const lowAvg = (b.subBass + b.bass) / 2
+  if (Math.abs(b.subBass) < 2.5 && Math.abs(b.bass) < 2.5 && Math.abs(b.mids) < 2.5 && Math.abs(b.earGain - 6) < 3 && Math.abs(b.treble) < 4) tags.push('Neutral')
+  if (lowAvg > 4) tags.push('Bassy')
+  else if (lowAvg > 2) tags.push('Warm')
+  if (b.treble > 3) tags.push('Bright')
+  if (lowAvg > 2.5 && b.treble > 2 && b.mids < 0.5) tags.push('V-shape')
+  if (b.earGain > 9 || b.mids > 2.5) tags.push('Vocal-forward')
+  if (b.earGain < 3 && b.treble < -2) tags.push('Dark')
+  return tags
 }
 
 export function AmpCalc({ curves }) {
@@ -184,9 +266,9 @@ export function AmpCalc({ curves }) {
         </button>
       )}
       <div className="row">
-        <label>Imp: <input type="number" value={z} onChange={(e) => setZ(+e.target.value)} style={{ width: 60 }} /> Ω</label>
-        <label>Sens: <input type="number" value={sens} onChange={(e) => setSens(+e.target.value)} style={{ width: 60 }} /> dB/mW</label>
-        <label>SPL: <input type="number" value={spl} onChange={(e) => setSpl(+e.target.value)} style={{ width: 60 }} /> dB</label>
+        <label>Imp: <input type="number" min="1" value={z} onChange={(e) => setZ(+e.target.value)} style={{ width: 64 }} /> Ω</label>
+        <label>Sens: <input type="number" value={sens} onChange={(e) => setSens(+e.target.value)} style={{ width: 64 }} /> dB/mW</label>
+        <label>SPL: <input type="number" value={spl} onChange={(e) => setSpl(+e.target.value)} style={{ width: 64 }} /> dB</label>
       </div>
       <p className="hint">Required: <b>{r.mw} mW</b> @ {z}Ω = {r.volts} V ({r.dbu} dBu)</p>
       <p className="hint">Rule of thumb: amp should have ≥{Math.ceil(r.mw * 5)} mW headroom (5×)</p>

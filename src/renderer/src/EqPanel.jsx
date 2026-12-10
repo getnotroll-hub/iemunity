@@ -1,34 +1,84 @@
-import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react'
-import { autoEQ, calcPreamp, eqToText, parseEqText, graphicEqToText, filterChainDb, biquadCoeffs, biquadDb, signaturePoints, SOUND_SIGNATURES } from './dsp'
+import React, { useState, useMemo, useRef, useEffect } from 'react'
+import { autoEQ, calcPreamp, eqToText, parseEqText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, SOUND_SIGNATURES } from './dsp'
 
-export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, curves = [], deviceConstraints, customTargets = {}, hearingProfile, appFilters, appPreamp }) {
+const MAX_LIVE = 16 // biquad pra-bina — tambah/buang filter semasa main tak perlu restart audio
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
+const biquadType = (t) => (t === 'LSQ' ? 'lowshelf' : t === 'HSQ' ? 'highshelf' : 'peaking')
+const FIELD_LIMITS = { freq: [10, 24000], gain: [-30, 30], q: [0.1, 30] }
+
+// Input nombor yang selamat: teks dipegang setempat supaya menaip "5" (menuju "500") tak di-clamp
+// serta-merta; hanya nilai sah & dalam had dihantar ke state. Kosong/NaN TIDAK lagi jadi 0
+// (sebelum ini Q=0 atau freq=0 menghasilkan NaN dan graph hilang).
+function NumField({ value, onCommit, limits, step, label }) {
+  const [text, setText] = useState(String(value))
+  const focused = useRef(false)
+  useEffect(() => {
+    if (!focused.current) setText(String(value))
+  }, [value])
+  return (
+    <input
+      type="number"
+      step={step}
+      value={text}
+      aria-label={label}
+      title={label}
+      onFocus={() => { focused.current = true }}
+      onChange={(e) => {
+        setText(e.target.value)
+        const v = parseFloat(e.target.value)
+        if (Number.isFinite(v)) onCommit(clamp(v, limits[0], limits[1]))
+      }}
+      onBlur={() => {
+        focused.current = false
+        setText(String(value))
+      }}
+    />
+  )
+}
+
+export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve, targetPoints, curves = [], deviceConstraints, customTargets = {}, hearingProfile, appFilters, appPreamp, onApplyToDevice, onUndo, onRedo, canUndo, canRedo, preampOverride, onPreampOverride, blind }) {
   const [filters, setFilters] = useState([])
-  const [preamp, setPreamp] = useState(0)
+  // preamp dimiliki App (boleh di-override manual) — tiada salinan setempat yang boleh tak segerak
+  const preamp = appPreamp ?? 0
 
-  // sync dari App state (load preset, share import, device pull) — EqPanel jadi controlled
+  // sync dari App state (load preset, share import, device pull, undo/redo) — EqPanel jadi controlled
   useEffect(() => {
     if (appFilters !== undefined) setFilters(appFilters)
   }, [appFilters])
-  useEffect(() => {
-    if (appPreamp !== undefined) setPreamp(appPreamp)
-  }, [appPreamp])
   const [autoOpts, setAutoOpts] = useState({ maxFilters: 8, freqMin: 40, freqMax: 10000, gainMax: 12 })
   const [autoTarget, setAutoTarget] = useState('')
+  const [autoBusy, setAutoBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [playing, setPlaying] = useState(false)
   const [source, setSource] = useState('pink')
   const [tone, setTone] = useState(1000)
   const [sweepFrom, setSweepFrom] = useState(100)
   const [sweepTo, setSweepTo] = useState(10000)
-  const [sweeping, setSweeping] = useState(false)
-  const [volume, setVolume] = useState(0.5)
+  const [volume, setVolume] = useState(0.3) // 0.5 terlalu kuat sebagai default untuk IEM
   const [balance, setBalance] = useState(0)
   const [eqOn, setEqOn] = useState(true)
   const [useHearing, setUseHearing] = useState(false)
+  const [trackName, setTrackName] = useState('')
+  const [trackPeak, setTrackPeak] = useState(null) // dBFS puncak fail audio (untuk ramalan clipping)
+  const [analyzing, setAnalyzing] = useState(false)
+  const [levelMatch, setLevelMatch] = useState(true)
+  const [rigComp, setRigComp] = useState(false)
   // A/B mode: null = off, 'A' = EQ bypassed (original), 'B' = EQ active
   const [ab, setAb] = useState(null)
-  // effective EQ state: A/B 'A' overrides eqOn
-  const eqActive = ab === 'A' ? false : eqOn
+  // Blind test (mod EQ vs asal): pilihan tersembunyi menentukan sama ada EQ aktif; level-match dipaksa
+  const blindEq = blind && blind.mode === 'eq' && !blind.done ? blind.side === blind.eqOpt : null
+  const blindRunning = blindEq !== null
+  // effective EQ state: blind > A/B 'A' > eqOn
+  const eqActive = blindRunning ? blindEq : ab === 'A' ? false : eqOn
+
+  const ctxRef = useRef(null)
+  const nodesRef = useRef(null)
+  const fileRef = useRef(null) // path track — TIDAK dikosongkan bila Stop
+  const fileBufRef = useRef({ path: null, buf: null })
+  const pinkBufRef = useRef(null)
+  // nilai terkini untuk laluan async (decode fail, setTimeout) — elak stale closure
+  const latest = useRef({})
+  latest.current = { filters, preamp, eqActive, volume, balance, tone, levelMatch: levelMatch || blindRunning }
 
   // cleanup audio context bila component unmount
   useEffect(() => {
@@ -43,11 +93,6 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
       }
     }
   }, [])
-
-  const audioRef = useRef(null)
-  const ctxRef = useRef(null)
-  const nodesRef = useRef(null)
-  const fileRef = useRef(null)
 
   const targets = useMemo(() => {
     if (!window.api) return []
@@ -79,9 +124,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
 
   const updateFilters = (nf) => {
     setFilters(nf)
-    const pa = calcPreamp(nf)
-    setPreamp(pa)
-    onFiltersChange(nf, pa, selectedCurve?.name)
+    onFiltersChange(nf, calcPreamp(nf), selectedCurve?.name) // App menggunakan override manual kalau ada
   }
 
   const addFilter = () => {
@@ -90,10 +133,8 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
 
   const editFilter = (i, field, val) => {
     const nf = filters.map((f, j) => (j === i ? { ...f, [field]: val } : f))
-    const pa = calcPreamp(nf)
     setFilters(nf)
-    setPreamp(pa)
-    onFiltersChange(nf, pa, selectedCurve?.name)
+    onFiltersChange(nf, calcPreamp(nf), selectedCurve?.name, `edit-${i}-${field}`) // kunci: gabung ketukan berturut jadi satu langkah undo
   }
 
   const removeFilter = (i) => updateFilters(filters.filter((_, j) => j !== i))
@@ -101,8 +142,9 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
   const disableAll = () => updateFilters(filters.map((f) => ({ ...f, enabled: false })))
 
   const runAutoEQ = () => {
+    if (autoBusy) return
     if (!selectedCurve) {
-      setStatus('Select a curve first: Extra tab → "EQ applies to" or 🎚 in the table below')
+      setStatus('Choose a curve first — use "Apply EQ to" above')
       return
     }
     if (!autoTarget) {
@@ -132,25 +174,43 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
       const t = targetPoints[autoTarget.slice(7)]
       if (!t || !t.points) { setStatus('Target data not found'); return }
       targetPointsList = t.points
+      targetLabel = t.name || autoTarget.slice(7) // tanpa prefix "target:" dalam mesej
     }
     let meas = selectedCurve.points
-    const nf = autoEQ(meas, targetPointsList, { ...autoOpts, hearingProfile: useHearing ? hearingProfile : null })
-    updateFilters(nf)
-    setStatus(`AutoEQ: ${nf.length} filters — ${selectedCurve.name} → ${targetLabel}`)
+    // Kompensasi rig (anggaran kasar): ungkapkan ukuran dalam rig yang sama dengan target
+    if (rigComp && autoTarget.startsWith('target:')) {
+      const cRig = rigOfCurve(selectedCurve)
+      const tRig = rigOfTarget(autoTarget.slice(7))
+      if (cRig !== tRig) meas = meas.map(([f, v]) => [f, v + rigOffsetDb(cRig, tRig, f)])
+    }
+    const curveName = selectedCurve.name
+    // AutoEQ ialah kerja CPU segerak — tunjuk "Running…" & beri browser peluang paint dulu
+    setAutoBusy(true)
+    setStatus('Running AutoEQ…')
+    setTimeout(() => {
+      try {
+        const nf = autoEQ(meas, targetPointsList, { ...autoOpts, hearingProfile: useHearing ? hearingProfile : null })
+        updateFilters(nf)
+        setStatus(nf.length ? `AutoEQ: ${nf.length} filters — ${curveName} → ${targetLabel}` : `AutoEQ: ${curveName} already matches ${targetLabel} (no filters needed)`)
+      } catch (e) {
+        setStatus(`AutoEQ failed: ${e.message}`)
+      }
+      setAutoBusy(false)
+    }, 30)
   }
 
   const exportEq = async () => {
     if (!window.api) return
-    const txt = eqToText(filters, preamp)
-    await window.api.saveText('eq.txt', txt)
-    setStatus('EQ exported')
+    if (!filters.length) { setStatus('Nothing to export — add or generate filters first'); return }
+    const ok = await window.api.saveText('eq.txt', eqToText(filters, preamp))
+    if (ok) setStatus('EQ exported')
   }
 
   const exportGraphicEq = async () => {
     if (!window.api) return
-    const txt = graphicEqToText(filters, preamp)
-    await window.api.saveText('graphic-eq-wavelet.txt', txt)
-    setStatus('Graphic EQ (127-band, Wavelet) exported')
+    if (!filters.length) { setStatus('Nothing to export — add or generate filters first'); return }
+    const ok = await window.api.saveText('graphic-eq-wavelet.txt', graphicEqToText(filters, preamp))
+    if (ok) setStatus('Wavelet GraphicEQ exported')
   }
 
   const importEq = async () => {
@@ -159,220 +219,166 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
     if (!raw) return
     try {
       const { filters: f, preamp: pa } = parseEqText(raw)
+      if (!f.length) throw new Error('no "Filter N: ON PK Fc … Hz Gain … dB Q …" lines found')
       setFilters(f)
-      setPreamp(pa)
-      onFiltersChange(f, pa)
+      onFiltersChange(f, pa, selectedCurve?.name)
       setStatus(`Imported ${f.length} filters`)
     } catch (e) {
       setStatus(`Import failed: ${e.message}`)
     }
   }
 
-  const buildAudioGraph = useCallback(() => {
-    if (!ctxRef.current) {
-      ctxRef.current = new (window.AudioContext || window.webkitAudioContext)()
-    }
-    const ctx = ctxRef.current
-    if (nodesRef.current) {
-      try { nodesRef.current.source.stop() } catch (_) {}
-      try { nodesRef.current.splitter.disconnect() } catch (_) {}
-      nodesRef.current = null
-    }
-    const source = ctx.createBufferSource()
-    source.buffer = getPinkBuf()
-    source.loop = true
-
-    const splitter = ctx.createChannelSplitter(2)
-    const filtersL = []
-    const filtersR = []
-    const n = filters.length
-    for (let c = 0; c < 2; c++) {
-      for (const f of filters) {
-        const bq = ctx.createBiquadFilter()
-        bq.type = f.type === 'PK' ? 'peaking' : f.type === 'LSQ' ? 'lowshelf' : 'highshelf'
-        bq.frequency.value = f.freq
-        bq.gain.value = eqActive && f.enabled !== false ? f.gain : 0
-        bq.Q.value = f.q
-        bq._eqFilter = f
-        if (c === 0) filtersL.push(bq)
-        else filtersR.push(bq)
-      }
-    }
-    const merger = ctx.createChannelMerger(2)
-    const gainL = ctx.createGain()
-    const gainR = ctx.createGain()
-    const preGain = ctx.createGain()
-    preGain.gain.value = Math.pow(10, preamp / 20)
-    source.connect(preGain)
-    preGain.connect(splitter)
-    let nodeL = splitter
-    const bqNodes = []
-    for (const f of filtersL) { nodeL.connect(f); nodeL = f; bqNodes.push(f) }
-    nodeL.connect(gainL)
-    let nodeR = splitter
-    for (const f of filtersR) { nodeR.connect(f); nodeR = f }
-    nodeR.connect(gainR)
-    gainL.connect(merger, 0, 0)
-    gainR.connect(merger, 0, 1)
-    merger.connect(ctx.destination)
-    nodesRef.current = { source, splitter, gainL, gainR, filtersL, filtersR, preGain, bqNodes }
-    return nodesRef.current
-  }, [filters, preamp, eqActive])
-
-  const pinkBufRef = useRef(null)
-
-  const getPinkBuf = () => {
-    const ctx = ctxRef.current || new (window.AudioContext || window.webkitAudioContext)()
-    ctxRef.current = ctx
-    if (!pinkBufRef.current) {
-      const sr = ctx.sampleRate
-      const buf = ctx.createBuffer(1, sr * 2, sr)
-      const data = buf.getChannelData(0)
-      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0
-      for (let i = 0; i < data.length; i++) {
-        const white = Math.random() * 2 - 1
-        b0 = 0.99886 * b0 + white * 0.0555179
-        b1 = 0.99332 * b1 + white * 0.0750759
-        b2 = 0.969 * b2 + white * 0.153852
-        b3 = 0.8665 * b3 + white * 0.3104856
-        b4 = 0.55 * b4 + white * 0.5329522
-        b5 = -0.7616 * b5 - white * 0.016898
-        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11
-        b6 = white * 0.115926
-      }
-      pinkBufRef.current = buf
-    }
-    return pinkBufRef.current
+  // ───────── Playback ─────────
+  const ensureCtx = () => {
+    if (!ctxRef.current) ctxRef.current = new (window.AudioContext || window.webkitAudioContext)()
+    return ctxRef.current
   }
 
-  const setVolBalance = () => {
+  // Tetapkan nilai biquad ikut filters semasa (index-aligned). Dipanggil bila filters/preamp/A-B berubah
+  // → EQ boleh didengar LIVE semasa edit / drag node (dulu hanya ambil kesan selepas restart).
+  const applyEq = (n) => {
+    const ctx = ctxRef.current
+    if (!n || !ctx) return
+    const { filters: fl, preamp: pa, eqActive: on, levelMatch: lm } = latest.current
+    const t = ctx.currentTime
+    // LEVEL-MATCH: versi EQ dipotong pre-amp jadi lebih perlahan → "kalah" dalam A/B. Versi bypass kini
+    // diselaraskan ke purata aras EQ (100Hz–8kHz) supaya perbandingan adil.
+    const bypassGain = lm ? Math.pow(10, eqMeanDb(fl, pa) / 20) : 1
+    n.preGain.gain.setTargetAtTime(on ? Math.pow(10, (pa || 0) / 20) : bypassGain, t, 0.015)
+    n.bq.forEach((bq, i) => {
+      const f = fl[i]
+      const active = on && f && f.enabled !== false
+      bq.type = f ? biquadType(f.type) : 'peaking'
+      bq.frequency.setTargetAtTime(f ? clamp(+f.freq || 1000, 10, 22000) : 1000, t, 0.01)
+      bq.Q.setTargetAtTime(f ? clamp(+f.q || 1, 0.1, 30) : 1, t, 0.01)
+      bq.gain.setTargetAtTime(active ? clamp(+f.gain || 0, -30, 30) : 0, t, 0.015)
+    })
+  }
+
+  const applyLevels = (n, fadeIn = false) => {
+    const ctx = ctxRef.current
+    if (!n || !ctx) return
+    const { volume: v, balance: b } = latest.current
+    const target = v * (n.kind === 'tone' ? 0.3 : 1)
+    n.gain.gain.setTargetAtTime(target, ctx.currentTime, fadeIn ? 0.04 : 0.02)
+    n.pan.pan.setTargetAtTime(clamp(b / 50, -1, 1), ctx.currentTime, 0.02)
+  }
+
+  useEffect(() => { if (nodesRef.current) applyEq(nodesRef.current) }, [filters, preamp, eqActive, levelMatch, blindRunning])
+  useEffect(() => { if (nodesRef.current) applyLevels(nodesRef.current) }, [volume, balance])
+  useEffect(() => {
     const n = nodesRef.current
-    if (!n) return
-    const base = volume
-    const bal = (balance + 50) / 100
-    n.gainL.gain.value = base * (1 - Math.max(0, (bal - 0.5) * 2))
-    n.gainR.gain.value = base * (1 - Math.max(0, (0.5 - bal) * 2))
+    if (n && n.kind === 'tone' && ctxRef.current) n.source.frequency.setTargetAtTime(tone, ctxRef.current.currentTime, 0.01)
+  }, [tone])
+
+  // dekod fail audio sekali (cache) — dikongsi oleh Play dan analisis clipping
+  const getFileBuffer = async (ctx) => {
+    if (fileBufRef.current.path !== fileRef.current) {
+      setStatus('Decoding track…')
+      const data = await (await fetch(fileRef.current)).arrayBuffer()
+      fileBufRef.current = { path: fileRef.current, buf: await ctx.decodeAudioData(data) }
+      setStatus('')
+    }
+    return fileBufRef.current.buf
+  }
+
+  // Aras puncak sampel trek (dBFS) → ramalan sama ada EQ akan clip
+  const analyzeTrack = async () => {
+    if (!fileRef.current) { setStatus('Load an audio track first'); return }
+    setAnalyzing(true)
+    try {
+      const buf = await getFileBuffer(ensureCtx())
+      let peak = 0
+      for (let c = 0; c < buf.numberOfChannels; c++) {
+        const d = buf.getChannelData(c)
+        for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a }
+      }
+      setTrackPeak(peak > 0 ? 20 * Math.log10(peak) : -120)
+    } catch (e) {
+      setStatus(`Could not analyze track: ${e.message}`)
+    }
+    setAnalyzing(false)
+  }
+
+  const stopSource = () => {
+    const n = nodesRef.current
+    nodesRef.current = null
+    if (n) {
+      try { n.source.stop() } catch (_) {}
+      try { n.source.disconnect() } catch (_) {}
+    }
   }
 
   const stopAll = () => {
-    if (nodesRef.current) {
-      try { nodesRef.current.source.stop() } catch (_) {}
-      nodesRef.current = null
-    }
+    stopSource()
     setPlaying(false)
-    setSweeping(false)
-    if (fileRef.current) {
-      fileRef.current = null
-    }
+    // fileRef sengaja TIDAK dikosongkan — dulu Stop → Play minta "Load track" semula
   }
 
-  const play = (restart = false) => {
-    const ctx = ctxRef.current || new (window.AudioContext || window.webkitAudioContext)()
-    ctxRef.current = ctx
-    if (ctx.state === 'suspended') ctx.resume()
-    if (playing && !restart) { stopAll(); return }
-    if (restart) {
-      // live-toggle hanya kalau chain semasa sepadan source semasa
-      const chainMatchesSource = nodesRef.current && (
-        (source === 'pink' && nodesRef.current.splitter) ||
-        ((source === 'tone' || source === 'sweep') && nodesRef.current.bqNodes && !nodesRef.current.splitter) ||
-        (source === 'file' && nodesRef.current.bqNodes && !nodesRef.current.splitter)
-      )
-      const canLiveToggle = chainMatchesSource && nodesRef.current?.bqNodes?.length
-      if (!canLiveToggle && nodesRef.current) {
-        try { nodesRef.current.source.stop() } catch (_) {}
-        nodesRef.current = null
-        setPlaying(false)
-      }
-      if (canLiveToggle) return
-    }
+  const play = async () => {
+    if (playing) { stopAll(); return }
+    const ctx = ensureCtx()
+    if (ctx.state === 'suspended') await ctx.resume()
+    stopSource()
+    let src
     if (source === 'tone' || source === 'sweep') {
       const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      gain.gain.value = volume * 0.3
-      osc.frequency.value = tone
-      let sweepRaf = null
+      const t0 = ctx.currentTime
+      osc.frequency.setValueAtTime(source === 'sweep' ? sweepFrom : latest.current.tone, t0)
       if (source === 'sweep') {
-        const t0 = ctx.currentTime
-        const dur = 10
-        osc.frequency.setValueAtTime(sweepFrom, t0)
-        osc.frequency.exponentialRampToValueAtTime(sweepTo, t0 + dur)
-        // stop selepas sweep habis — jangan bunyi selamanya
-        osc.stop(t0 + dur)
-        osc.onended = () => setPlaying(false)
+        osc.frequency.exponentialRampToValueAtTime(sweepTo, t0 + 10)
+        osc.stop(t0 + 10) // berhenti selepas sweep — jangan bunyi selamanya
       }
-      // build chain SEKALI sahaja & simpan refs untuk A/B live toggle
-      const bqNodes = []
-      let node = osc
-      const preGain = ctx.createGain()
-      preGain.gain.value = Math.pow(10, preamp / 20)
-      node.connect(preGain)
-      node = preGain
-      if (eqActive && filters.length) {
-        for (const f of filters) {
-          if (f.enabled === false) continue
-          const bq = ctx.createBiquadFilter()
-          bq.type = f.type === 'PK' ? 'peaking' : f.type === 'LSQ' ? 'lowshelf' : 'highshelf'
-          bq.frequency.value = f.freq
-          bq.gain.value = f.gain
-          bq.Q.value = f.q
-          bq._eqFilter = f
-          node.connect(bq)
-          node = bq
-          bqNodes.push(bq)
-        }
+      src = osc
+    } else if (source === 'file') {
+      if (!fileRef.current) { setStatus('Load an audio track first (Load track…)'); return }
+      try {
+        const buf = await getFileBuffer(ctx)
+        const bs = ctx.createBufferSource()
+        bs.buffer = buf
+        bs.loop = true // loop supaya A/B toggle tak hentikan lagu
+        src = bs
+      } catch (e) {
+        setStatus(`Audio load failed: ${e.message}`)
+        return
       }
-      node.connect(gain)
-      gain.connect(ctx.destination)
-      osc.start()
-      nodesRef.current = { source: osc, bqNodes, gain, preGain }
-      setPlaying(true)
-      return
+    } else {
+      if (!pinkBufRef.current) pinkBufRef.current = makePinkNoiseBuffer(ctx, 4)
+      const bs = ctx.createBufferSource()
+      bs.buffer = pinkBufRef.current
+      bs.loop = true
+      src = bs
     }
-    if (source === 'file') {
-      if (!fileRef.current) { setStatus('Load audio track first (click Load track…)'); loadAudioFile(); return }
-      const ctx2 = ctxRef.current
-      fetch(fileRef.current).then(r => r.arrayBuffer()).then(ab => ctx2.decodeAudioData(ab)).then(buf => {
-        const src = ctx2.createBufferSource()
-        src.buffer = buf
-        src.loop = true  // loop supaya A/B toggle tak hentikan lagu
-        const bqNodes = []
-        let node = src
-        const preGain = ctx2.createGain()
-        preGain.gain.value = Math.pow(10, preamp / 20)
-        node.connect(preGain)
-        node = preGain
-        if (filters.length) {
-          for (const f of filters) {
-            if (f.enabled === false) continue
-            const bq = ctx2.createBiquadFilter()
-            bq.type = f.type === 'PK' ? 'peaking' : f.type === 'LSQ' ? 'lowshelf' : f.type === 'HSQ' ? 'highshelf' : 'peaking'
-            bq.frequency.value = f.freq
-            bq.gain.value = f.gain
-            bq.Q.value = f.q
-            bq._eqFilter = f
-            node.connect(bq)
-            node = bq
-            bqNodes.push(bq)
-          }
-        }
-        const gain = ctx2.createGain()
-        gain.gain.value = volume
-        node.connect(gain)
-        gain.connect(ctx2.destination)
-        src.start()
-        src.onended = () => setPlaying(false)
-        nodesRef.current = { source: src, bqNodes, gain, preGain }
-        setPlaying(true)
-      }).catch(e => setStatus(`Audio load failed: ${e.message}`))
-      return
+
+    // source → preamp → [16 biquad neutral] → master gain → panner → output
+    const preGain = ctx.createGain()
+    src.connect(preGain)
+    const bq = []
+    let node = preGain
+    for (let i = 0; i < MAX_LIVE; i++) {
+      const b = ctx.createBiquadFilter()
+      b.type = 'peaking'
+      b.gain.value = 0
+      node.connect(b)
+      node = b
+      bq.push(b)
     }
-    // pink noise through stereo EQ chain
-    const n = buildAudioGraph()
-    if (!n) return
-    n.source.buffer = getPinkBuf()
-    setVolBalance()
-    n.source.start()
+    const gain = ctx.createGain()
+    gain.gain.value = 0 // fade-in (applyLevels) — elak bunyi "pop" mengejut pada IEM
+    const pan = ctx.createStereoPanner()
+    node.connect(gain)
+    gain.connect(pan)
+    pan.connect(ctx.destination)
+
+    const n = { source: src, kind: source === 'tone' || source === 'sweep' ? 'tone' : source, preGain, bq, gain, pan }
+    nodesRef.current = n
+    src.onended = () => {
+      // abaikan onended dari source lama yang sudah diganti
+      if (nodesRef.current === n) { nodesRef.current = null; setPlaying(false) }
+    }
+    applyEq(n)
+    applyLevels(n, true)
+    src.start()
     setPlaying(true)
   }
 
@@ -381,75 +387,63 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
     const p = await window.api.openAudioFile()
     if (p) {
       fileRef.current = p
-      setStatus(`Track loaded: ${p.split(/[\\/]/).pop()}`)
+      fileBufRef.current = { path: null, buf: null }
+      setTrackPeak(null)
+      const name = decodeURIComponent(p.split('/').pop())
+      setTrackName(name)
+      setStatus(`Track loaded: ${name}`)
     }
   }
+
+  const startStopAb = () => {
+    if (ab === null) {
+      if (source === 'file' && !fileRef.current) {
+        setStatus('Load an audio track first (or switch to pink noise/tone)')
+        return
+      }
+      setAb('B')
+      if (!playing) play()
+    } else {
+      setAb(null) // playback berterusan, mode A/B sahaja off
+    }
+  }
+
+  const enabledCount = filters.filter((f) => f.enabled !== false).length
 
   return (
     <div className="eqpanel">
       <div className="row eqheader">
         <h3>EQ</h3>
-        <label className="chk"><input type="checkbox" checked={eqOn} onChange={(e) => setEqOn(e.target.checked)} /> EQ active</label>
-        {ab !== null && (
-          <button
-            className={ab === 'B' ? 'primary' : ''}
-            onClick={() => {
-              const next = ab === 'A' ? 'B' : 'A'
-              setAb(next)
-              // untuk tone/sweep/file: toggle gain biquad secara live — tak restart lagu
-              const n = nodesRef.current
-              if (n && n.bqNodes?.length) {
-                const wantEq = next === 'B'
-                for (const bq of n.bqNodes) {
-                  if (bq._eqFilter) bq.gain.value = wantEq ? bq._eqFilter.gain : 0
-                }
-                if (n.preGain) n.preGain.gain.value = wantEq ? Math.pow(10, preamp / 20) : 1
-                return
-              }
-              // fallback rebuild (kalau nodes belum dibina)
-              if (playing) setTimeout(() => play(true), 30)
-            }}
-            title="A = original (EQ off) | B = with EQ — klik untuk toggle"
-          >
-            {ab === 'A' ? '▶ A: Original' : '▶ B: With EQ'}
-          </button>
-        )}
-        <button
-          onClick={() => {
-            if (ab === null) {
-              // jika audio file telah dipilih, minta ia dulu
-              if (source === 'file' && !fileRef.current) {
-                setStatus('Load audio track first (or switch to pink noise/tone)')
-                return
-              }
-              setAb('B')
-              if (!playing) {
-                // mainkan source semasa (bukan paksa pink noise)
-                if (source === 'file') {
-                  // file path handler akan mula secara async
-                  play(true)
-                } else {
-                  setTimeout(() => play(true), 30)
-                }
-              }
-            } else {
-              setAb(null)
-              // tak restart — playback berterusan, cuma mode off
-            }
-          }}
-          title="Start/stop A/B comparison"
-        >
-          {ab === null ? 'A/B compare' : '■ Stop A/B'}
-        </button>
-        <span className="preamp">Pre-amp: {preamp.toFixed(1)} dB</span>
+        <label className="chk"><input type="checkbox" checked={eqOn} disabled={blindRunning} onChange={(e) => setEqOn(e.target.checked)} /> EQ active</label>
+        <span className="undo-group" role="group" aria-label="History">
+          <button onClick={onUndo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+          <button onClick={onRedo} disabled={!canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
+        </span>
+      </div>
+      <div className="row preamp-row">
+        <label className="tb-inline" title="Negative pre-amp prevents clipping when filters boost. Auto = just enough to cancel the biggest boost.">
+          Pre-amp
+          <NumField value={+preamp.toFixed(1)} onCommit={(v) => onPreampOverride && onPreampOverride(v)} limits={[-30, 10]} step="0.5" label="Pre-amp (dB)" /> dB
+        </label>
+        {preampOverride !== null && preampOverride !== undefined
+          ? <button className="mini-btn" onClick={() => onPreampOverride(null)} title="Go back to the automatic value">Manual · use auto ({calcPreamp(filters).toFixed(1)})</button>
+          : <span className="hint" style={{ margin: 0 }}>auto</span>}
       </div>
 
+      <label className="field-label">
+        Apply EQ to
+        <select value={selectedCurve?.name || ''} onChange={(e) => onSelectCurve && onSelectCurve(e.target.value)}>
+          <option value="">{curves.length ? '— choose a curve —' : '— add a curve from Database first —'}</option>
+          {curves.map((c) => <option key={c.id || c.name} value={c.name}>{c.name}</option>)}
+        </select>
+      </label>
+
       <div className="row autoeq">
-        <select value={autoTarget} onChange={(e) => setAutoTarget(e.target.value)}>
+        <select value={autoTarget} onChange={(e) => setAutoTarget(e.target.value)} aria-label="AutoEQ target">
           <option value="">AutoEQ target…</option>
           <optgroup label="IEMs on graph (EQ toward this IEM)">
             {curves.filter((c) => c.name !== selectedCurve?.name).map((c) => (
-              <option key={c.name} value={`curve:${c.name}`}>{c.name} ({c.rig === 'custom' ? 'imported' : c.rig})</option>
+              <option key={c.id || c.name} value={`curve:${c.name}`}>{c.name} ({c.rig === 'custom' ? 'imported' : c.rig})</option>
             ))}
           </optgroup>
           <optgroup label="Preset targets — 711">
@@ -480,7 +474,20 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
             </optgroup>
           )}
         </select>
-        <button onClick={runAutoEQ} className="primary">⚡ AutoEQ</button>
+        <button onClick={runAutoEQ} className="primary" disabled={autoBusy}>{autoBusy ? 'Running…' : '⚡ AutoEQ'}</button>
+        {onApplyToDevice && (
+          <button
+            onClick={async () => {
+              const r = await onApplyToDevice()
+              if (r === 'no-device') setStatus('No device connected — connect in Device tab first')
+              else if (r === 'ok') setStatus('✓ EQ applied to device')
+              else setStatus('Push failed — check Device tab for the error message')
+            }}
+            title="AutoEQ result → Push directly to device"
+          >
+            📲 Apply to device
+          </button>
+        )}
         {hearingProfile && Object.keys(hearingProfile).length > 0 && (
           <label className="chk" title="Weight EQ effort by your hearing test results — skip regions you can't hear">
             <input type="checkbox" checked={useHearing} onChange={(e) => setUseHearing(e.target.checked)} /> 👂
@@ -488,54 +495,106 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
         )}
       </div>
       {autoTarget.startsWith('target:') && compat(autoTarget.slice(7)) === 'mismatch' && (
-        <p className="warn-msg">⚠ Rig mismatch: {rigOfCurve(selectedCurve)} measurement vs {rigOfTarget(autoTarget.slice(7))} target — ear gain region (2-4kHz) may be off by several dB. Select a target from the same rig for accurate results.</p>
+        <div className="warn-msg">
+          ⚠ Rig mismatch: {rigOfCurve(selectedCurve)} measurement vs {rigOfTarget(autoTarget.slice(7))} target — the 2–5 kHz and 7–10 kHz regions can read several dB differently between rigs. Prefer a target from the same rig.
+          <label className="chk" style={{ display: 'flex', marginTop: 4 }} title="Shifts the measurement by a rough generic 5128↔711 offset before running AutoEQ. Verify by ear.">
+            <input type="checkbox" checked={rigComp} onChange={(e) => setRigComp(e.target.checked)} /> Compensate the rig difference (rough estimate, ≈ ±4 dB at most)
+          </label>
+        </div>
       )}
       {autoTarget.startsWith('target:') && compat(autoTarget.slice(7)) === 'warn' && (
-        <p className="warn-msg">⚠ Measurement IEM vs target headphone (atau sebaliknya) — hasil mungkin pelik.</p>
+        <p className="warn-msg">⚠ IEM measurement vs headphone target (or vice versa) — results may sound odd.</p>
       )}
       <div className="row autoopts">
-        <label>F {autoOpts.freqMin}–{autoOpts.freqMax} Hz
+        <label>Low cut {autoOpts.freqMin} Hz
           <input type="range" min="40" max="500" value={autoOpts.freqMin} onChange={(e) => setAutoOpts({ ...autoOpts, freqMin: +e.target.value })} />
         </label>
         <label>Max gain ±{autoOpts.gainMax} dB
           <input type="range" min="3" max="15" value={autoOpts.gainMax} onChange={(e) => setAutoOpts({ ...autoOpts, gainMax: +e.target.value })} />
         </label>
-        <label>Filters: {autoOpts.maxFilters}
+        <label>Filters {autoOpts.maxFilters}
           <input type="range" min="3" max="12" value={autoOpts.maxFilters} onChange={(e) => setAutoOpts({ ...autoOpts, maxFilters: +e.target.value })} />
         </label>
       </div>
 
       <div className="filters">
+        {filters.length > 0 && (
+          <div className="filter-row filter-head" aria-hidden="true">
+            <span style={{ width: 16 }} />
+            <span style={{ width: 52 }}>Type</span>
+            <span>Freq Hz</span>
+            <span>Gain dB</span>
+            <span>Q</span>
+          </div>
+        )}
+        {filters.length === 0 && <p className="hint">No filters yet. Pick a target and press ⚡ AutoEQ, add one manually, or right-click the graph to place a node.</p>}
         {filters.map((f, i) => (
           <div className="filter-row" key={f.fid || i}>
-            <input type="checkbox" checked={f.enabled !== false} onChange={(e) => editFilter(i, 'enabled', e.target.checked)} />
-            <select value={f.type} onChange={(e) => editFilter(i, 'type', e.target.value)}>
+            <input type="checkbox" checked={f.enabled !== false} onChange={(e) => editFilter(i, 'enabled', e.target.checked)} aria-label={`Filter ${i + 1} enabled`} />
+            <select value={f.type} onChange={(e) => editFilter(i, 'type', e.target.value)} aria-label={`Filter ${i + 1} type`}>
               <option value="PK">PK</option>
               <option value="LSQ">LSQ</option>
               <option value="HSQ">HSQ</option>
             </select>
-            <input type="number" step="10" value={f.freq} onChange={(e) => editFilter(i, 'freq', +e.target.value)} title="Freq (Hz)" />
-            <input type="number" step="0.5" value={f.gain} onChange={(e) => editFilter(i, 'gain', +e.target.value)} title="Gain (dB)" />
-            <input type="number" step="0.1" value={f.q} onChange={(e) => editFilter(i, 'q', +e.target.value)} title="Q" />
-            <button className="rm" onClick={() => removeFilter(i)}>×</button>
+            <NumField value={f.freq} onCommit={(v) => editFilter(i, 'freq', v)} limits={FIELD_LIMITS.freq} step="10" label={`Filter ${i + 1} frequency (Hz)`} />
+            <NumField value={f.gain} onCommit={(v) => editFilter(i, 'gain', v)} limits={FIELD_LIMITS.gain} step="0.5" label={`Filter ${i + 1} gain (dB)`} />
+            <NumField value={f.q} onCommit={(v) => editFilter(i, 'q', v)} limits={FIELD_LIMITS.q} step="0.1" label={`Filter ${i + 1} Q`} />
+            <button className="rm" onClick={() => removeFilter(i)} aria-label={`Remove filter ${i + 1}`} title="Remove filter">×</button>
           </div>
         ))}
       </div>
       <div className="row">
         <button onClick={addFilter}>+ Add filter</button>
-        <button onClick={disableAll}>Disable all</button>
+        <button onClick={disableAll} disabled={!enabledCount}>Disable all</button>
       </div>
       <div className="row">
         <button onClick={exportEq}>Export EQ</button>
-        <button onClick={exportGraphicEq}>Export Wavelet</button>
+        <button onClick={exportGraphicEq} title="Single-line GraphicEQ for Wavelet / Equalizer APO">Export Wavelet</button>
         <button onClick={importEq}>Import EQ</button>
       </div>
+
+      {filters.some((f) => f.enabled !== false) && (() => {
+        // Headroom: perbandingan pre-amp auto (selamat) vs semasa, + ramalan clipping untuk fail audio
+        const peak = eqPeakBoostDb(filters)
+        const auto = calcPreamp(filters)
+        const row = (label, pa) => {
+          const net = peak + pa // boost bersih selepas pre-amp (kes terburuk di frekuensi puncak)
+          const pred = trackPeak === null ? null : trackPeak + net
+          return (
+            <tr key={label}>
+              <td>{label}</td>
+              <td>{pa.toFixed(1)} dB</td>
+              <td className={net > 0.05 ? 'neg' : 'pos'}>{net > 0.05 ? `+${net.toFixed(1)}` : net.toFixed(1)} dB</td>
+              <td className={pred !== null && pred > 0 ? 'neg' : ''}>{pred === null ? '—' : `${pred.toFixed(1)} dBFS${pred > 0 ? ' ⚠ clips' : ''}`}</td>
+            </tr>
+          )
+        }
+        return (
+          <div className="headroom">
+            <h3>Headroom</h3>
+            <table className="manage compare" aria-label="Pre-amp and clipping comparison">
+              <thead><tr><th scope="col">Pre-amp</th><th scope="col">Value</th><th scope="col" title="Largest remaining boost at the filter peak">Net boost</th><th scope="col" title="Track peak + net boost, worst case">Predicted peak</th></tr></thead>
+              <tbody>
+                {row('Auto (safe)', auto)}
+                {Math.abs(preamp - auto) > 0.05 && row('Current', preamp)}
+                {row('None (0 dB)', 0)}
+              </tbody>
+            </table>
+            <div className="row">
+              <button className="mini-btn" onClick={analyzeTrack} disabled={analyzing || !fileRef.current} title={fileRef.current ? 'Measure the loaded track’s peak level' : 'Load an audio file in Audition first'}>
+                {analyzing ? 'Analyzing…' : trackPeak === null ? 'Check clipping on loaded track' : `Track peak ${trackPeak.toFixed(1)} dBFS — re-check`}
+              </button>
+            </div>
+            <p className="hint">Worst case assumes the track is at its peak level exactly where the EQ boosts most.</p>
+          </div>
+        )
+      })()}
 
       {deviceConstraints && filters.length > 0 && (() => {
         const maxG = deviceConstraints.maxGain ?? 12
         const maxF = deviceConstraints.maxFilters ?? 10
         const overGain = filters.filter((f) => f.enabled !== false && Math.abs(f.gain) > maxG)
-        const overCount = filters.filter((f) => f.enabled !== false).length > maxF
+        const overCount = enabledCount > maxF
         if (!overGain.length && !overCount) return null
         return (
           <p className="warn-msg">
@@ -546,20 +605,42 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
       })()}
 
       <div className="playback">
-        <h3>Playback</h3>
+        <h3>Audition</h3>
         <div className="row">
-          <select value={source} onChange={(e) => { stopAll(); setSource(e.target.value) }}>
+          <select value={source} onChange={(e) => { stopAll(); setSource(e.target.value) }} aria-label="Audio source">
             <option value="pink">Pink noise</option>
             <option value="tone">Tone</option>
             <option value="sweep">Sweep</option>
             <option value="file">Audio file</option>
           </select>
-          <button className="primary" onClick={() => play()}>{playing ? '■ Stop' : '▶ Play'}</button>
+          <button className="primary" onClick={play}>{playing ? '■ Stop' : '▶ Play'}</button>
+          {!blindRunning && (
+            <button
+              className={ab === 'B' ? 'primary' : ''}
+              onClick={startStopAb}
+              title="Compare original (A) and EQ'd (B) while playing"
+            >
+              {ab === null ? 'A/B compare' : '■ Stop A/B'}
+            </button>
+          )}
+          {!blindRunning && ab !== null && (
+            <button className="primary" onClick={() => setAb(ab === 'A' ? 'B' : 'A')} title="Toggle between original (A) and EQ'd (B)">
+              {ab === 'A' ? '▶ A: Original' : '▶ B: With EQ'}
+            </button>
+          )}
         </div>
+        {blindRunning
+          ? <p className="warn-msg" role="status">Blind test running — switch “Option 1 / 2” in Tools → Blind A/B. Levels are matched automatically.</p>
+          : (
+            <label className="chk" style={{ marginTop: 6 }} title="Raises or lowers the bypassed (A) signal to the average level of the EQ'd (B) signal, so the louder one doesn't sound better">
+              <input type="checkbox" checked={levelMatch} onChange={(e) => setLevelMatch(e.target.checked)} /> Level-match A/B ({eqMeanDb(filters, preamp) >= 0 ? '+' : ''}{eqMeanDb(filters, preamp).toFixed(1)} dB)
+            </label>
+          )}
+        <p className="hint">Start with the volume low — EQ boosts and pink noise can be louder than they look. Edits to filters are heard live while playing.</p>
         {source === 'tone' && (
           <div className="row">
-            <label>Tone: {tone} Hz
-              <input type="range" min="20" max="20000" value={tone} onChange={(e) => { setTone(+e.target.value); if (nodesRef.current?.source?.frequency) nodesRef.current.source.frequency.value = +e.target.value }} />
+            <label>Tone {tone} Hz
+              <input type="range" min="20" max="20000" value={tone} onChange={(e) => setTone(+e.target.value)} />
             </label>
           </div>
         )}
@@ -576,19 +657,19 @@ export default function EqPanel({ selectedCurve, onFiltersChange, targetPoints, 
         {source === 'file' && (
           <div className="row">
             <button onClick={loadAudioFile}>Load track…</button>
-            <span className="hint">{fileRef.current ? fileRef.current.split(/[\\/]/).pop() : 'No track'}</span>
+            <span className="hint">{trackName || 'No track'}</span>
           </div>
         )}
         <div className="row">
-          <label>Vol
-            <input type="range" min="0" max="1" step="0.01" value={volume} onChange={(e) => { setVolume(+e.target.value); setVolBalance(); const n = nodesRef.current; if (n?.gain) n.gain.gain.value = +e.target.value; if (n?.gainL) { const base = +e.target.value; const bal = (balance + 50) / 100; n.gainL.gain.value = base * (1 - Math.max(0, (bal - 0.5) * 2)); n.gainR.gain.value = base * (1 - Math.max(0, (0.5 - bal) * 2)) } }} />
+          <label>Volume
+            <input type="range" min="0" max="1" step="0.01" value={volume} onChange={(e) => setVolume(+e.target.value)} />
           </label>
           <label>Balance L/R
-            <input type="range" min="-50" max="50" value={balance} onChange={(e) => { setBalance(+e.target.value); setVolBalance() }} />
+            <input type="range" min="-50" max="50" value={balance} onChange={(e) => setBalance(+e.target.value)} />
           </label>
         </div>
       </div>
-      {status && <p className="status">{status}</p>}
+      {status && <p className="status" role="status">{status}</p>}
     </div>
   )
 }
