@@ -2,9 +2,9 @@
 
 Frequency response comparison & hardware PEQ tool for IEMs and headphones — built with Electron + React. **Community-powered by IEMunity.**
 
-Compare **10,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, and write EQ directly to DSP dongles like the **CrinEar Protocol Max**.
+Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.3.1-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green)
+![Version](https://img.shields.io/badge/version-1.3.1-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 ---
 
@@ -16,35 +16,47 @@ Compare **10,000+ measurements** from the world's largest public databases, gene
 - **Equalizer APO, one click** — Tools → *Apply to Equalizer APO* writes `iemunity.txt` and a single `Include:` line to `config.txt` (original backed up once); optional live sync while you edit
 - **Audition matches the graph** — an AudioWorklet runs the same biquads as the graph (Q-based shelves, LP / HP / notch included), so what you hear is what you see
 - **Device-aware AutoEQ** — respects the connected dongle's filter count, gain range and filter types
-- **LP / HP / notch filters**, 1/12–1/3 octave smoothing presets, keyboard control of EQ nodes (arrows, Shift = bigger steps, Delete)
-- **Interactive target editor** — drag 16 control points on the graph and save as a custom target
-- **Rank the database by target**, and a **per-band deviation heatmap**; Harman PPR shown for over-ear rigs (Olive 2013 over-ear model only)
-- **REW / ARTA text import** (whitespace, tab, comments, phase columns ignored)
-- **PNG / PDF report**, **library backup & restore**, optional **Bahasa Melayu** interface shell
+- **LP / HP / notch filters**, 1/12–1/3 octave smoothing presets, keyboard control of EQ nodes
+- **Interactive target editor**, **rank the database by target**, **per-band deviation heatmap**
+- **REW / ARTA text import**, **PNG / PDF report**, **library backup & restore**, optional **Bahasa Melayu** interface shell
 - **Fixed:** Crinacle 711 measurements failed to load (the site switched to tab-separated data)
-- Unit tests (`npm test`), lint (`npm run lint`), CI, and a tag-triggered release workflow
 
-**1.2.0** — undo/redo, real blind test (EQ vs original with p-value, masked-name IEM mode), level-matched A/B, headroom & clipping prediction, squig.link share-link import, one-click multi-format export, collection tags/ratings, responsive layout, and a large bug-fix and UX pass.
+**1.2.0** — undo/redo, real blind test, level-matched A/B, headroom & clipping prediction, squig.link share-link import, one-click multi-format export, collection tags/ratings, responsive layout, and a large bug-fix and UX pass.
 
+Full notes for every version are on the [Releases](https://github.com/getnotroll-hub/iemunity/releases) page.
+
+---
 
 ## ✨ Features
 
 ### 📊 Graph & Analysis
-- **10,000+ measurements** from 30+ sources — Crinacle (711 + 5128 rigs), Super Review, oratory1990, squig.link partner sites (aftersound, precog, pw, kazi, rg, bedrock), Innerfidelity, Rtings, and more
-- Multi-curve overlay (up to 10) with log-frequency axis, zoom/pan, crosshair inspector
-- Frequency band labels (Sub-Bass → Air), A−B diff curves, unit variance bands
-- Preference scoring vs target, comparison tables, RMS deviation stats
+- **12,000+ measurements** from 30+ sources — Crinacle (711 + 5128 rigs), Super Review, oratory1990, squig.link partner sites (aftersound, precog, pw, kazi, rg, bedrock), Innerfidelity, Rtings, and more
+- Multi-curve overlay (up to 10) with log-frequency axis, zoom/pan, crosshair inspector that stays accurate at any window size
+- Frequency band labels (Sub-Bass → Air), A−B diff curves, unit variance bands, 1/12–1/3 octave smoothing
+- **Fit score** against a target (RMS match, 40 Hz–10 kHz) and a **per-band deviation heatmap** showing where a curve is too hot or too cold
+- **Harman predicted preference rating (PPR)** for over-ear rigs — Olive, Welti & McMullin (2013) over-ear model. In-ear PPR is *not* implemented (see [Limitations](#-limitations))
+- **Interactive target editor** — drag 16 control points on the graph, save as a custom target
+- **Rank the database by target** and **Find Similar IEMs** (sampled scan with Stop and sample-size options)
+- Rig-mismatch warning when 5128 and 711 curves are mixed
 - Sound signatures (Warm, V-Shape, Basshead, Vocal Forward...) as AutoEQ targets
-- Find Similar IEMs — scan the database for the closest FR match
-- Blind A/B test mode — compare without visual bias
+- Import your own measurements: CSV, JSON, **REW / ARTA text exports** (whitespace/tab/semicolon, comments, phase columns ignored), or a **squig.link share link** (`…squig.link/?share=A,B`)
 
 ### ⚡ EQ System
 - **One-click AutoEQ** toward any target: Harman presets, IEMs on your graph, sound signatures, custom targets
+- **Device-aware AutoEQ** — stays within the connected dongle's filter count, gain range and shelf support
 - **Hearing-aware AutoEQ** — weight EQ effort by your hearing test results
-- Interactive EQ nodes — drag filter points directly on the graph
-- Pre-amp auto-calculation, headroom warnings for device limits
-- Real-time A/B comparison during playback (pink noise, tones, sweeps, audio files)
-- Universal EQ export/import (`.parametric` — works with squig.link, AutoEq, Wavelet, Peace)
+- Filter types: PK, low/high shelf, **low-pass, high-pass, notch**
+- Interactive EQ nodes — drag on the graph, or focus one and use the arrow keys (Shift = bigger steps, Delete removes)
+- **Undo / redo** (`Ctrl+Z` / `Ctrl+Y`) for every EQ edit
+- Pre-amp: auto-calculated or manual, with a **headroom table** and **clipping prediction** for a loaded audio track
+- **Audition engine** that matches the graph (AudioWorklet), with live updates while you edit — pink noise, tones, sweeps, audio files
+- **Level-matched A/B** so the louder version doesn't win by default
+- **Blind test** — EQ vs original with a p-value, or two IEMs with names hidden
+- Opt-in rough 5128 ↔ 711 compensation for AutoEQ across rigs
+
+### 🖥 System-wide EQ (Equalizer APO)
+- Tools → **Apply to Equalizer APO**: detects the install, writes `iemunity.txt` and one `Include: iemunity.txt` line, keeps your original `config.txt` backed up and byte-for-byte intact
+- **Turn off** with one click, or **keep in sync** while you edit
 
 ### 🔌 Device PEQ (Hardware DSP Control)
 Write parametric EQ directly to USB dongles via WebHID:
@@ -59,9 +71,10 @@ Write parametric EQ directly to USB dongles via WebHID:
 | **Fosi Audio** | DS3 |
 | **JDS Labs** | Element IV (serial) |
 
-Device extras: DAC filter selection, gain mode, work mode, mic gain, L/R balance.
+Device extras: DAC filter selection, gain mode, work mode, mic gain, L/R balance. Pushing reports real success or failure, detects unplugging, and refuses filter types the protocol cannot represent (LP/HP/notch).
 
 ### 🛠 Tools
+- **Export for your player** — one click writes AutoEQ/Poweramp/Neutron, Wavelet/JamesDSP (GraphicEQ), Equalizer APO/Peace, squig.link and JSON files into a folder
 - **Crossover simulator** — blend sub-bass from one IEM with another's tuning
 - **Hearing test** — find your thresholds, save profile for EQ weighting
 - **Amp power calculator** — with IEM spec lookup for popular models
@@ -69,22 +82,27 @@ Device extras: DAC filter selection, gain mode, work mode, mic gain, L/R balance
 
 ### 💾 Convenience
 - Session auto-restore, workspace presets, EQ presets per IEM
-- My Collection (your IEMs + notes), favorites, recents
+- **My Collection** — tags, 1–5 star ratings, notes, filter/sort, and *Auto-tag* from the frequency response
+- **PNG / PDF report** — graph, band levels, fit scores and your EQ on one page
+- **Library backup & restore** — favorites, collection, presets, targets, workspaces and settings in one file
 - Share links — full curve + EQ state in one base64 string
-- Light/dark themes + accent colors, resizable sidebar
-- Offline mode — database caches locally after first run
+- Light/dark themes + accent colors, resizable sidebar, layout that adapts to small windows
+- Interface language: English, or Bahasa Melayu for the app shell
+- Offline mode — the database caches locally after the first successful load or refresh
 - Auto-update via GitHub Releases
 
 ---
 
 ## 📥 Download
 
-Go to [**Releases**](../../releases) and grab:
+Go to the [**latest release**](https://github.com/getnotroll-hub/iemunity/releases/latest) and grab:
 
-- **`IEMunity Setup 1.1.0.exe`** — installer (recommended)
-- **`IEMunity-Portable-1.1.0.zip`** — portable, no install needed
+- **`IEMunity-Setup-<version>.exe`** — installer (recommended). Upgrades an existing install and keeps your saved data.
+- **`IEMunity-Portable-<version>.zip`** — portable, no install needed. Extract anywhere and run `IEMunity.exe`. It does not auto-update.
 
 > ⚠ Windows SmartScreen may warn "unknown publisher" (no code-signing cert). Click **More info → Run anyway**.
+
+> If you are still on 1.1.0, install the new version manually once. Later updates can be automatic.
 
 ---
 
@@ -93,37 +111,43 @@ Go to [**Releases**](../../releases) and grab:
 ### 1. Compare IEMs
 1. Open the **Database** tab, search any IEM (e.g. "Tangzu Wan'er")
 2. Click models to add them to the graph
-3. Toggle **Norm @ 1000Hz** to align curves and compare
+3. Toggle **Normalize** to align curves and compare; pick a **Target** to see fit scores and the deviation heatmap
 
 ### 2. AutoEQ your IEM
-1. Select your IEM as **EQ applies to** (auto-selected if only one curve)
-2. In the **EQ** tab, choose a target:
+1. In the **EQ** tab, choose the curve under **Apply EQ to**
+2. Choose a target:
    - Another IEM on your graph ("EQ toward this IEM")
    - Harman in-ear 2019 (match your measurement's rig!)
-   - A sound signature
+   - A sound signature or your own custom target
 3. Click **⚡ AutoEQ** — filters + pre-amp are generated
-4. Fine-tune by **dragging the yellow EQ nodes** on the graph
-5. Press **▶ Play** (pink noise) and use **A/B compare** to hear the difference
+4. Fine-tune by **dragging the yellow EQ nodes** on the graph; `Ctrl+Z` undoes
+5. Press **▶ Play** and use **A/B compare** (level-matched) to hear the difference
 
-### 3. Push EQ to your dongle
-1. Connect your dongle (e.g. Protocol Max), go to **Device** tab
-2. Click **🔌 Connect USB (HID)** and pick your device
-3. **⬆ Push to device** — EQ now runs on the hardware DSP
-4. Works on phone/PC/tablet — anything the dongle is plugged into
+### 3. Use the EQ
+- **Whole PC:** Tools → **Apply to Equalizer APO** (needs [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) installed)
+- **Dongle:** Device tab → **🔌 Connect USB (HID)** → **⬆ Push to device**. Works on phone/PC/tablet — anything the dongle is plugged into
+- **Other players:** Tools → **Export for your player**
 
 ---
 
 ## ⌨ Keyboard Shortcuts
 
+Press `?` in the app for the full list.
+
 | Key | Action |
 |---|---|
-| `S` / `Ctrl+S` | Screenshot PNG |
+| `S` / `Ctrl+S` | Export graph as PNG |
 | `D` | Toggle A−B diff |
 | `L` | Toggle curve labels |
 | `I` | Toggle inspector |
 | `U` | Toggle unit variance |
-| `H` | Hide last curve |
+| `H` | Hide last visible curve |
 | `+` / `-` | Zoom in / out |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo EQ changes |
+| Arrows (EQ node focused) | Move the node — `Shift` for bigger steps, `Delete` removes it |
+| `Esc` | Close menu / dialog |
+| Scroll / Drag | Zoom / pan on the graph |
+| Right-click | Add EQ node, set target, pin curve |
 
 ---
 
@@ -135,15 +159,31 @@ This tool fetches measurement data on-demand from publicly available sources. Al
 - **AutoEq database** by Jaakko Pasanen — [github.com/jaakkopasanen/AutoEq](https://github.com/jaakkopasanen/AutoEq) (Super Review, oratory1990, Kazi, Fahryst, Filk, Harpo, HypetheSonics, kr0mka, Jaytiss, RikudouGoku, Ted's Squig Hoard, ToneDeafMonk, DHRME, and more)
 - **squig.link partner sites** — aftersound, precog, pw, kazi, rg, bedrock
 - **Device PEQ protocols** — based on the open-source [devicePEQ plugin by Pragmatic Audio](https://eq.hangout.audio) (used at eq.hangout.audio)
+- **Equalizer APO** — [equalizerapo.sourceforge.io](https://equalizerapo.sourceforge.io/)
+- **Preference model** — Olive, Welti & McMullin (2013), AES 135th Convention, over-ear predicted preference rating
 - Graph tool inspiration — [graph.hangout.audio](https://graph.hangout.audio), [squig.link](https://squig.link), [CrinGraph by mlochbaum](https://github.com/mlochbaum/CrinGraph)
 
 **Note:** Crinacle headphone (GRAS/EARS) data requires a premium subscription and is intentionally not included.
 
 ---
 
+## 🧭 Limitations
+
+Honest notes on what is and is not covered:
+
+- **No in-ear preference rating.** The Harman PPR shown is the over-ear model only. IEMs get the RMS *fit score*, which is a quick match indicator, not a preference rating.
+- **The 5128 ↔ 711 compensation is a rough estimate** (about ±4 dB at most), not calibration data. Verify by ear.
+- **Hardware coverage depends on the protocol tables.** Device support is ported from open-source protocols; behaviour on real hardware was not re-verified for every device in recent releases.
+- **Equalizer APO integration is Windows-only** and relies on APO resolving `Include: iemunity.txt` relative to its config folder. Writing to Program Files may need permission; the app tells you if Windows denies it.
+- **Translations cover the app shell only** (tabs, toolbar, tables, headings, shortcuts). Deeper panels and status messages are English.
+- **The installer is not code-signed**, and the portable build does not auto-update.
+- **A source can be offline.** If a refresh reports problems, the message names the cause for each source (DNS, timeout, rate limit, HTTP status); cached data is kept.
+
+---
+
 ## ⚠ Disclaimer
 
-This tool is for educational and personal use. EQ adjustments affect perceived sound only and cannot "fix" hearing loss — consult an audiologist for hearing concerns. Device PEQ writing is done at your own risk; the authors are not responsible for device damage.
+This tool is for educational and personal use. EQ adjustments affect perceived sound only and cannot "fix" hearing loss — consult an audiologist for hearing concerns. Start playback at a low volume: EQ boosts and pink noise can be louder than they look. Device PEQ writing and Equalizer APO config changes are done at your own risk; the authors are not responsible for device damage or audio configuration problems.
 
 ---
 
@@ -153,10 +193,24 @@ This tool is for educational and personal use. EQ adjustments affect perceived s
 npm install
 npm run dev      # development with hot reload
 npm run build    # production build
+npm test         # unit tests (vitest)
+npm run lint     # ESLint (undefined identifiers and JSX)
 npm run dist     # build installer (.exe)
 ```
 
-**Stack:** Electron 33 · React 18 · Vite · WebHID / Web Serial · Web Audio API
+**Stack:** Electron 33 · React 18 · Vite · WebHID / Web Serial · Web Audio (AudioWorklet)
+
+**CI:** every pull request runs lint, tests and a build ([workflow](.github/workflows/ci.yml)).
+
+**Releases:** bump `version` in `package.json`, merge to `main`, then push a tag:
+
+```bash
+git tag -a vX.Y.Z -m "IEMunity vX.Y.Z" && git push origin vX.Y.Z
+```
+
+The [release workflow](.github/workflows/release.yml) builds the installer and portable zip and publishes the GitHub Release. Optional `CSC_LINK` / `CSC_KEY_PASSWORD` repository secrets enable code signing.
+
+**Testing the Equalizer APO integration:** set `IEMUNITY_APO_DIR` to a scratch folder that contains a `config.txt` so tests never touch a real install.
 
 ---
 
