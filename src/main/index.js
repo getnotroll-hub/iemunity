@@ -322,8 +322,8 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1500,
     height: 950,
-    minWidth: 1100,
-    minHeight: 700,
+    minWidth: 760, // layout responsif (sidebar jadi overlay di bawah 1000px)
+    minHeight: 560,
     title: 'IEMunity',
     backgroundColor: '#0f1114', // elak kelip putih sebelum renderer siap
     icon: join(__dirname, '../../build/icon.png'),
@@ -621,6 +621,53 @@ ipcMain.handle('save-text', async (_e, defaultName, data) => {
   if (result.canceled || !result.filePath) return false
   fs.writeFileSync(result.filePath, data, 'utf-8')
   return true
+})
+
+// Tulis beberapa fail EQ (satu klik untuk semua format) ke subfolder dalam folder pilihan user
+const safeName = (s) => String(s).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().slice(0, 80) || 'EQ'
+ipcMain.handle('save-files', async (_e, folderName, files) => {
+  if (!Array.isArray(files) || !files.length) return null
+  const pick = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: 'Choose where to save the EQ profiles' })
+  if (pick.canceled || !pick.filePaths.length) return null
+  const dir = join(pick.filePaths[0], safeName(folderName))
+  fs.mkdirSync(dir, { recursive: true })
+  let count = 0
+  for (const f of files) {
+    if (!f || typeof f.name !== 'string' || typeof f.text !== 'string') continue
+    fs.writeFileSync(join(dir, safeName(f.name)), f.text, 'utf-8')
+    count++
+  }
+  return { dir, count }
+})
+
+// Import graf dari pautan kongsi squig.link: https://<site>.squig.link/?share=Name_1,Name_2
+// Hanya hos *.squig.link / squig.link dibenarkan (renderer tak patut boleh minta server arbitrari melalui laluan ini).
+ipcMain.handle('import-squig', async (_e, rawUrl) => {
+  let u
+  try { u = new URL(rawUrl) } catch (_) { throw new Error('Invalid URL') }
+  if (u.protocol !== 'https:' || !(u.hostname === 'squig.link' || u.hostname.endsWith('.squig.link'))) {
+    throw new Error('Only https://…squig.link share links are supported')
+  }
+  const share = u.searchParams.get('share')
+  if (!share) throw new Error('No ?share= list in this link — open a graph on squig.link, add curves, then use its Share button')
+  const names = share.split(',').map((s) => s.replace(/_/g, ' ').trim()).filter(Boolean).slice(0, 10)
+  const basePath = u.pathname.endsWith('/') ? u.pathname : u.pathname.replace(/[^/]*$/, '')
+  const dataBase = `${u.origin}${basePath}data/`
+  const out = []
+  const failed = []
+  for (const name of names) {
+    const channels = {}
+    for (const ch of ['L', 'R']) {
+      try {
+        const text = await fetchWithHeaders(dataBase + encodeURIComponent(`${name} ${ch}.txt`))
+        const pts = parseSquigRew(text)
+        if (pts.length > 1) channels[ch] = pts
+      } catch (_) {}
+    }
+    if (channels.L || channels.R) out.push({ name, channels })
+    else failed.push(name)
+  }
+  return { curves: out, failed, site: u.hostname }
 })
 
 ipcMain.handle('open-audio-file', async () => {

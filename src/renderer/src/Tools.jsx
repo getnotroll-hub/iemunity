@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react'
-import { parseEqText } from './dsp'
+import { parseEqText, graphicEqToText, eqToAutoEqParametric } from './dsp'
 
 // ── Universal EQ format export/import ──
 // Squig.link / AutoEq / Wavelet / Peace format (.parametric / txt)
@@ -81,6 +81,53 @@ export function ApoExport({ filters, preamp }) {
   return (
     <div className="row">
       <button onClick={exportApo}>🖥 Export Equalizer APO (PC-wide EQ)</button>
+    </div>
+  )
+}
+
+// ── Eksport satu-klik: semua format pemain/EQ popular ──
+export function buildProfiles(filters, preamp) {
+  const active = filters.filter((f) => f.enabled !== false)
+  return [
+    { id: 'autoeq', file: 'ParametricEQ.txt', label: 'AutoEQ · Poweramp · Neutron', hint: 'Parametric text (PK/LSC/HSC)', text: eqToAutoEqParametric(filters, preamp) },
+    { id: 'graphic', file: 'GraphicEQ.txt', label: 'Wavelet · JamesDSP (Android)', hint: 'GraphicEQ, 127 bands', text: graphicEqToText(filters, preamp) },
+    { id: 'apo', file: 'config.txt', label: 'Equalizer APO · Peace (Windows)', hint: 'PC-wide EQ config', text: eqToEqualizerApo(filters, preamp) },
+    { id: 'squig', file: 'squig.link-parametric.txt', label: 'squig.link / universal', hint: 'Parametric text (LSQ/HSQ)', text: eqToSquigParametric(filters, preamp) },
+    { id: 'json', file: 'filters.json', label: 'IEMunity JSON', hint: 'Filters + pre-amp', text: JSON.stringify({ preamp, filters: active.map(({ type, freq, gain, q }) => ({ type, freq, gain, q })) }, null, 2) }
+  ]
+}
+
+export function ExportProfiles({ filters, preamp, curveName }) {
+  const [msg, setMsg] = useState('')
+  const active = filters.filter((f) => f.enabled !== false)
+  const profiles = buildProfiles(filters, preamp)
+  const base = (curveName || 'EQ').replace(/[<>:"/\\|?*]/g, '_')
+
+  const saveAll = async () => {
+    if (!window.api?.saveFiles) return
+    const r = await window.api.saveFiles(`${base} EQ`, profiles.map((p) => ({ name: p.file, text: p.text })))
+    setMsg(r ? `Saved ${r.count} profiles to ${r.dir}` : '')
+  }
+  const saveOne = async (p) => {
+    if (!window.api) return
+    const ok = await window.api.saveText(`${base} - ${p.file}`, p.text)
+    if (ok) setMsg(`Saved ${p.file}`)
+  }
+
+  return (
+    <div className="exportprofiles">
+      <div className="row">
+        <button className="primary" onClick={saveAll} disabled={!active.length} title={active.length ? '' : 'Create some EQ filters first'}>⬇ Export all formats to folder…</button>
+      </div>
+      <ul className="quick-list">
+        {profiles.map((p) => (
+          <li key={p.id} className="export-item">
+            <span className="mname" title={p.hint}>{p.label}<span className="export-hint"> — {p.hint}</span></span>
+            <button className="mini-btn" disabled={!active.length} onClick={() => saveOne(p)}>Save</button>
+          </li>
+        ))}
+      </ul>
+      {msg && <p className="hint" role="status">{msg}</p>}
     </div>
   )
 }

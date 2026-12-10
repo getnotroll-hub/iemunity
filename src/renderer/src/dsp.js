@@ -194,15 +194,66 @@ export function autoEQ(measurement, target, opts = {}) {
   return filters
 }
 
-export function calcPreamp(filters) {
+// Boost puncak (dB) rantai filter merentasi 20Hz–20kHz — asas pre-amp & ramalan clipping
+export function eqPeakBoostDb(filters) {
   let maxBoost = 0
-  const pts = []
-  for (let f = 20; f <= 20000; f *= 1.02) pts.push(f)
-  for (const f of pts) {
+  for (let f = 20; f <= 20000; f *= 1.02) {
     const db = filterChainDb(filters, f)
     if (db > maxBoost) maxBoost = db
   }
-  return -Math.ceil(maxBoost * 10) / 10
+  return maxBoost
+}
+
+export function calcPreamp(filters) {
+  return -Math.ceil(eqPeakBoostDb(filters) * 10) / 10
+}
+
+// Purata anjakan aras (dB) EQ + pre-amp merentasi 100Hz–8kHz (grid log = berat bersamaan dengan pink noise/muzik).
+// Digunakan untuk LEVEL-MATCH A/B: versi bypass dinaikkan/diturunkan sebanyak ini supaya sama kuat dengan versi EQ.
+// (Tanpa ini, versi EQ — yang dipotong pre-amp — sentiasa lebih perlahan dan "kalah" dalam ujian dengar.)
+export function eqMeanDb(filters, preamp = 0) {
+  let sum = 0
+  let n = 0
+  for (let f = 100; f <= 8000; f *= 1.05) {
+    sum += filterChainDb(filters, f)
+    n++
+  }
+  return (n ? sum / n : 0) + (preamp || 0)
+}
+
+// Nama jenis filter AutoEq/Poweramp/Neutron: LSC/HSC (bukan LSQ/HSQ)
+const AUTOEQ_TYPE = { PK: 'PK', LSQ: 'LSC', HSQ: 'HSC' }
+export function eqToAutoEqParametric(filters, preamp) {
+  let out = `Preamp: ${(preamp || 0).toFixed(1)} dB\n`
+  let n = 0
+  for (const f of filters) {
+    if (f.enabled === false) continue
+    n++
+    out += `Filter ${n}: ON ${AUTOEQ_TYPE[f.type] || 'PK'} Fc ${(+f.freq).toFixed(0)} Hz Gain ${(+f.gain).toFixed(1)} dB Q ${(+f.q).toFixed(2)}\n`
+  }
+  return out
+}
+
+// Anggaran KASAR perbezaan rig (5128 tolak 711), dB. Sumber: corak umum — pinna 5128 lebih "hidup" di 2–5k dan
+// 7–10k. BUKAN kalibrasi tepat; hanya untuk meredakan salah-tafsir ketara. Sahkan dengan telinga.
+const RIG_5128_MINUS_711 = [[20, 0], [500, 0], [1000, 0], [2000, 1], [3000, 2], [4500, 1], [6000, 2], [8000, 4], [10000, 3], [14000, 1], [20000, 0]]
+export function rigOffsetDb(fromRig, toRig, f) {
+  if (fromRig === toRig || (fromRig !== '5128' && fromRig !== '711') || (toRig !== '5128' && toRig !== '711')) return 0
+  const t = RIG_5128_MINUS_711
+  let v = t[t.length - 1][1]
+  if (f <= t[0][0]) v = t[0][1]
+  else {
+    for (let i = 1; i < t.length; i++) {
+      if (f <= t[i][0]) {
+        const [f0, v0] = t[i - 1]
+        const [f1, v1] = t[i]
+        v = v0 + ((Math.log(f) - Math.log(f0)) / (Math.log(f1) - Math.log(f0))) * (v1 - v0)
+        break
+      }
+    }
+  }
+  // 5128→711: tolak; 711→5128: tambah
+  return fromRig === '5128' ? -v : v
 }
 
 export function eqToText(filters, preamp) {

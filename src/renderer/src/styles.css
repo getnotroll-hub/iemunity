@@ -300,3 +300,68 @@ h3 { margin-top: 18px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ───────── v1.2 features ───────── */
+.mini-btn { padding: 3px 8px; font-size: 11.5px; }
+.undo-group { margin-left: auto; display: inline-flex; gap: 4px; }
+.undo-group button { padding: 3px 9px; font-size: 14px; line-height: 1; }
+.preamp-row { margin-top: 6px; }
+.preamp-row input[type="number"] { width: 72px; padding: 4px 6px; }
+.headroom .manage { margin-top: 4px; }
+.headroom h3 { margin-top: 14px; }
+
+/* collection */
+.coll-filters { gap: 6px; }
+.coll-filters select { flex: 1 1 90px; }
+.coll-item { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; margin-bottom: 8px; background: var(--surface-2); }
+.coll-head { display: flex; align-items: center; gap: 4px; }
+.coll-head .model-btn { flex: 1; min-width: 0; padding: 4px 6px; }
+.stars { display: inline-flex; flex-shrink: 0; }
+.star { background: transparent; border: none; padding: 0 1px; font-size: 15px; color: var(--border-strong); line-height: 1; }
+.star.on { color: var(--warn); }
+.star:hover:not(:disabled) { background: transparent; color: var(--warn); }
+.tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 4px 0; }
+.tag { display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px 1px 8px; border-radius: 999px; font-size: 11px; background: color-mix(in srgb, var(--accent) 16%, var(--surface-2)); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+.tag button { background: transparent; border: none; padding: 0 4px; color: inherit; font-size: 13px; line-height: 1; }
+.tag-add { padding: 1px 4px; font-size: 11px; max-width: 76px; flex: none !important; }
+.tag-input { width: 78px; padding: 2px 6px !important; font-size: 11px !important; flex: none !important; min-width: 0 !important; }
+.coll-note { width: 100%; font-size: 12px !important; margin-top: 2px; }
+
+/* export profiles */
+.export-item { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12.5px; }
+.export-hint { color: var(--text-3); font-size: 11.5px; }
+
+/* deviation heatmap */
+.dev-grid { display: grid; gap: 2px; font-variant-numeric: tabular-nums; overflow-x: auto; }
+.dev-row { display: grid; grid-template-columns: minmax(110px, 1.6fr) repeat(12, minmax(34px, 1fr)); gap: 2px; align-items: stretch; }
+.dev-head { font-size: 10.5px; color: var(--text-3); text-align: center; }
+.dev-name { display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+.dev-cell { text-align: center; padding: 5px 0; font-size: 11.5px; border-radius: 3px; background: var(--surface-2); color: var(--text); }
+.dev-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+.dev-hot { background: rgba(229, 115, 115, 0.8); }
+.dev-cold { background: rgba(79, 150, 247, 0.8); }
+
+/* blind test */
+.blind-progress { margin: 10px 0 0; font-weight: 600; color: var(--accent); }
+.blind-btns button { flex: 1; }
+.blind-history { margin-top: 10px; font-size: 12px; color: var(--text-2); }
+.blind-history summary { cursor: pointer; }
+
+/* tablet / small window: sidebar jadi overlay */
+@media (max-width: 999px) {
+  .app { position: relative; }
+  .sidebar:not(.collapsed) { position: absolute; z-index: 60; top: 0; bottom: 0; left: 0; max-width: 92vw; box-shadow: var(--shadow); }
+  .sidebar-resize { display: none; }
+  .tb-group + .tb-group { padding-left: 0; border-left: none; }
+  .tb-right { margin-left: 0; }
+  .main { padding: 10px; }
+  .main-bottom { overflow-x: auto; }
+  .toast { left: 12px; right: 12px; max-width: none; }
+}
+
+/* Tetingkap pendek/sempit: seluruh kawasan utama menatal (dulu .main-bottom dipepatkan sehingga ~50px
+   kerana graf + toolbar mengambil hampir semua ketinggian) */
+@media (max-width: 999px), (max-height: 820px) {
+  .main { overflow-y: auto; }
+  .main-bottom { overflow: visible; flex: none; }
+}

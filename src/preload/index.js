@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('api', {
   savePreset: (data) => ipcRenderer.invoke('save-preset', data),
   loadPreset: () => ipcRenderer.invoke('load-preset'),
   saveText: (defaultName, data) => ipcRenderer.invoke('save-text', defaultName, data),
+  saveFiles: (folderName, files) => ipcRenderer.invoke('save-files', folderName, files),
+  importSquig: (url) => ipcRenderer.invoke('import-squig', url),
   openAudioFile: () => ipcRenderer.invoke('open-audio-file'),
   updateCheck: () => ipcRenderer.invoke('update-check'),
   updateDownload: () => ipcRenderer.invoke('update-download'),

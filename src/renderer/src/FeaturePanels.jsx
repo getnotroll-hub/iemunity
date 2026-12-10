@@ -106,65 +106,173 @@ export function FindSimilar({ curve, models, onLoad }) {
   )
 }
 
-// ── Blind A/B test: 2 IEM disembunyikan, pilih mana best, reveal ──
-export function BlindTest({ curves, onDone }) {
-  const [phase, setPhase] = useState('setup')
-  const [choice, setChoice] = useState(null)
-  const [winner, setWinner] = useState(null)
-  const [labels, setLabels] = useState(null)
+// ── Blind test ──
+// Mod 1 "EQ vs original" (audio dalam app): dua pilihan rawak ke {asal, EQ} — level-match dipaksa dalam EqPanel,
+//   keputusan dikira selepas N percubaan dengan ujian binomial (p-value) supaya "ternyata dengar beza" bukan tekaan.
+// Mod 2 "Two IEMs": nama disembunyikan di graf/jadual; dengar pada gear sendiri, pilih, reveal.
+const randBit = () => {
+  const a = new Uint8Array(1)
+  crypto.getRandomValues(a)
+  return a[0] & 1
+}
 
-  const start = () => {
-    const vis = curves.filter((c) => !c.hidden).slice(0, 2)
+// p-value dua-hala binomial (H0: p=0.5)
+export function binomialTwoSided(k, n) {
+  const logC = (nn, i) => { let s = 0; for (let j = 1; j <= i; j++) s += Math.log((nn - i + j) / j); return s }
+  const P = (i) => Math.exp(logC(n, i) - n * Math.LN2)
+  const pk = P(k)
+  let p = 0
+  for (let i = 0; i <= n; i++) if (P(i) <= pk + 1e-12) p += P(i)
+  return Math.min(1, p)
+}
+
+const loadHistory = () => {
+  try { const h = JSON.parse(localStorage.getItem('blindHistory')); return Array.isArray(h) ? h : [] } catch (_) { return [] }
+}
+
+export function BlindTest({ curves, blind, setBlind, hasEq, onGoEq, setMaskNames }) {
+  const [mode, setMode] = useState('eq')
+  const [n, setN] = useState(8)
+  const [history, setHistory] = useState(loadHistory)
+  // mod IEM
+  const [iem, setIem] = useState(null) // { labels:{A,B}, phase:'test'|'reveal', winner }
+
+  const pushHistory = (entry) => {
+    const next = [{ date: new Date().toISOString(), ...entry }, ...history].slice(0, 20)
+    setHistory(next)
+    try { localStorage.setItem('blindHistory', JSON.stringify(next)) } catch (_) {}
+  }
+
+  // ── EQ vs original ──
+  const eqActive = blind && blind.mode === 'eq'
+  const startEq = () => setBlind({ mode: 'eq', n, trial: 1, eqOpt: randBit(), side: 0, picks: [], done: false })
+  const stopEq = () => setBlind(null)
+  const pickEq = (opt) => {
+    const chosenEq = opt === blind.eqOpt
+    const picks = [...blind.picks, chosenEq]
+    if (picks.length >= blind.n) {
+      const k = picks.filter(Boolean).length
+      const p = binomialTwoSided(k, blind.n)
+      pushHistory({ mode: 'eq', n: blind.n, k, p })
+      setBlind({ ...blind, picks, done: true })
+    } else {
+      setBlind({ ...blind, picks, trial: blind.trial + 1, eqOpt: randBit(), side: 0 })
+    }
+  }
+
+  // ── Two IEMs ──
+  const vis = curves.filter((c) => !c.hidden)
+  const startIem = () => {
     if (vis.length < 2) return
-    const shuffled = [...vis].sort(() => Math.random() - 0.5)
-    setLabels({ A: shuffled[0], B: shuffled[1] })
-    setPhase('test')
+    const two = [vis[0], vis[1]]
+    const sh = randBit() ? [two[1], two[0]] : two
+    setIem({ labels: { A: sh[0].name, B: sh[1].name }, phase: 'test' })
+    setMaskNames({ [sh[0].name]: 'Curve A', [sh[1].name]: 'Curve B' })
   }
+  const pickIem = (pick) => {
+    const winner = iem.labels[pick]
+    setIem({ ...iem, phase: 'reveal', winner })
+    setMaskNames(null)
+    pushHistory({ mode: 'iem', winner, a: iem.labels.A, b: iem.labels.B })
+  }
+  const resetIem = () => { setIem(null); setMaskNames(null) }
 
-  const choose = (picked) => {
-    if (!labels) return
-    setChoice(picked)
-    setWinner(labels[picked])
-    setPhase('reveal')
-  }
+  const last = history.slice(0, 5)
 
-  const reset = () => {
-    setPhase('setup')
-    setChoice(null)
-    setWinner(null)
-    setLabels(null)
-  }
-
-  // setup phase: tunjuk button walaupun labels belum ada (shuffle masa start)
-  if (phase === 'setup') {
-    const vis = curves.filter((c) => !c.hidden)
-    return (
-      <div className="blindtest">
-        <div className="row">
-          <button className="primary" onClick={start} disabled={vis.length < 2}>🎧 Start blind test</button>
-          <p className="hint">{vis.length >= 2 ? 'First 2 visible IEMs used. A/B hidden — listen via EQ playback and pick.' : 'Blind test needs 2 visible IEMs on the graph.'}</p>
-        </div>
-      </div>
-    )
-  }
-  if (!labels) return null
   return (
     <div className="blindtest">
-      {phase === 'test' && (
-        <>
-          <p className="hint">Listen (via EQ playback with A/B toggle in EQ tab), then pick which sounds better:</p>
-          <div className="row blind-btns">
-            <button className="primary" onClick={() => choose('A')}>🎧 I like A</button>
-            <button className="primary" onClick={() => choose('B')}>🎧 I like B</button>
+      <div className="seg" role="group" aria-label="Blind test mode">
+        <button className={mode === 'eq' ? 'on' : ''} aria-pressed={mode === 'eq'} onClick={() => { setMode('eq'); resetIem() }}>EQ vs original</button>
+        <button className={mode === 'iem' ? 'on' : ''} aria-pressed={mode === 'iem'} onClick={() => { setMode('iem'); stopEq() }}>Two IEMs</button>
+      </div>
+
+      {mode === 'eq' && !eqActive && (
+        <div>
+          <p className="hint">Hear your EQ against the original without knowing which is which. Levels are matched automatically, so louder won't win by default. Needs at least one enabled filter.</p>
+          <div className="row">
+            <label className="tb-inline">Trials
+              <select value={n} onChange={(e) => setN(+e.target.value)} style={{ flex: 'none' }}>
+                {[5, 8, 10, 12, 16].map((v) => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </label>
+            <button className="primary" onClick={startEq} disabled={!hasEq}>🎧 Start blind test</button>
           </div>
-        </>
-      )}
-      {phase === 'reveal' && winner && (
-        <div className="reveal-box">
-          <p>🏆 Winner: <b>{winner.name}</b></p>
-          <p className="hint">A = {labels.A.name} · B = {labels.B.name}</p>
-          <button onClick={reset}>Test again</button>
+          {!hasEq && <p className="hint">Create an EQ first (EQ tab → AutoEQ).</p>}
         </div>
+      )}
+
+      {mode === 'eq' && eqActive && !blind.done && (
+        <div>
+          <p className="blind-progress" role="status">Trial {blind.trial} of {blind.n}</p>
+          <p className="hint">Start playback in the EQ tab (Audition → ▶ Play), flip between the options as often as you like, then pick the one you prefer.</p>
+          <div className="row">
+            <button className="primary" onClick={onGoEq}>Open EQ tab</button>
+          </div>
+          <div className="row blind-btns" role="group" aria-label="Listening option">
+            {[0, 1].map((s) => (
+              <button key={s} className={blind.side === s ? 'primary' : ''} aria-pressed={blind.side === s} onClick={() => setBlind({ ...blind, side: s })}>
+                {blind.side === s ? '🔊 ' : ''}Option {s + 1}
+              </button>
+            ))}
+          </div>
+          <div className="row blind-btns" role="group" aria-label="Choose preferred option">
+            <button onClick={() => pickEq(0)}>I prefer 1</button>
+            <button onClick={() => pickEq(1)}>I prefer 2</button>
+          </div>
+          <button className="back" onClick={stopEq}>Abort test</button>
+        </div>
+      )}
+
+      {mode === 'eq' && eqActive && blind.done && (() => {
+        const k = blind.picks.filter(Boolean).length
+        const p = binomialTwoSided(k, blind.n)
+        return (
+          <div className="reveal-box">
+            <p>You preferred the <b>EQ</b> in <b>{k}</b> of {blind.n} trials ({Math.round((k / blind.n) * 100)}%).</p>
+            <p className="hint">{p < 0.05
+              ? `p = ${p.toFixed(3)} — unlikely to be chance. You can reliably hear a difference${k > blind.n / 2 ? ' and prefer the EQ' : ' and prefer the original'}.`
+              : `p = ${p.toFixed(3)} — not distinguishable from guessing at this sample size. Try more trials or a stronger EQ.`}</p>
+            <div className="row"><button onClick={startEq}>Test again</button><button onClick={stopEq}>Close</button></div>
+          </div>
+        )
+      })()}
+
+      {mode === 'iem' && !iem && (
+        <div>
+          <p className="hint">Names are hidden on the graph and tables. Listen to each IEM on your own gear (first 2 visible curves), then pick and reveal.</p>
+          <div className="row"><button className="primary" onClick={startIem} disabled={vis.length < 2}>🎧 Start blind test</button></div>
+          {vis.length < 2 && <p className="hint">Needs 2 visible curves on the graph.</p>}
+        </div>
+      )}
+      {mode === 'iem' && iem && iem.phase === 'test' && (
+        <div>
+          <p className="hint">Which sounds better to you?</p>
+          <div className="row blind-btns">
+            <button className="primary" onClick={() => pickIem('A')}>🎧 I like A</button>
+            <button className="primary" onClick={() => pickIem('B')}>🎧 I like B</button>
+          </div>
+          <button className="back" onClick={resetIem}>Abort test</button>
+        </div>
+      )}
+      {mode === 'iem' && iem && iem.phase === 'reveal' && (
+        <div className="reveal-box">
+          <p>🏆 Winner: <b>{iem.winner}</b></p>
+          <p className="hint">A = {iem.labels.A} · B = {iem.labels.B}</p>
+          <button onClick={resetIem}>Test again</button>
+        </div>
+      )}
+
+      {last.length > 0 && (
+        <details className="blind-history">
+          <summary>Past results ({history.length})</summary>
+          <ul className="quick-list">
+            {last.map((h, i) => (
+              <li key={i} className="hint">
+                {new Date(h.date).toLocaleDateString()} · {h.mode === 'eq' ? `EQ preferred ${h.k}/${h.n} (p=${h.p.toFixed(2)})` : `${h.winner} beat ${h.winner === h.a ? h.b : h.a}`}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   )

@@ -3,8 +3,9 @@ import Graph, { smoothPoints, adjustPoints } from './Graph'
 import DbBrowser from './DbBrowser'
 import EqPanel from './EqPanel'
 import DevicePanel from './DevicePanel'
-import { ScorePanel, AmpCalc, CompareTable } from './Stats'
-import { UniversalEqPanel, CrossoverSim, HearingTest, ApoExport } from './Tools'
+import { ScorePanel, AmpCalc, CompareTable, DeviationPanel } from './Stats'
+import Collection from './Collection'
+import { UniversalEqPanel, CrossoverSim, HearingTest, ApoExport, ExportProfiles } from './Tools'
 import { FindSimilar, BlindTest, UnitVarianceNote, UnitVarianceCompare } from './FeaturePanels'
 import PromptModal from './PromptModal'
 import { parseData } from './data'
@@ -47,6 +48,7 @@ const SHORTCUTS = [
   ['I', 'Toggle inspector'],
   ['U', 'Toggle unit variance band'],
   ['H', 'Hide the last visible curve'],
+  ['Ctrl+Z / Ctrl+Y', 'Undo / redo EQ changes'],
   ['+ / −', 'Zoom frequency range'],
   ['Esc', 'Close menu / dialog'],
   ['?', 'Show this help'],
@@ -83,6 +85,8 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToast(null), 4500)
   }, [])
   const [showHelp, setShowHelp] = useState(false)
+  const [blind, setBlind] = useState(null) // keadaan blind test (EQ vs asal) — dikongsi dengan EqPanel
+  const [maskNames, setMaskNames] = useState(null) // { namaSebenar: 'Curve A' } semasa blind test IEM
   const [eqFilters, setEqFilters] = useState([])
   const [eqPreamp, setEqPreamp] = useState(0)
   const [eqForCurve, setEqForCurve] = useState('')
@@ -137,6 +141,23 @@ export default function App() {
     safeSetItem('accent', accent)
   }, [accent])
 
+  // Layout kecil/tablet: sidebar auto-tutup di bawah 1000px (jadi overlay bila dibuka, lihat CSS) dan
+  // dibuka semula bila tetingkap besar semula — kecuali user sudah togol sendiri.
+  const autoCollapsed = useRef(false)
+  const wasNarrow = useRef(null)
+  useEffect(() => {
+    const check = () => {
+      const narrow = window.innerWidth < 1000
+      if (narrow === wasNarrow.current) return
+      wasNarrow.current = narrow
+      if (narrow) { setSidebarCollapsed((c) => { if (!c) autoCollapsed.current = true; return true }) }
+      else if (autoCollapsed.current) { autoCollapsed.current = false; setSidebarCollapsed(false) }
+    }
+    check()
+    window.addEventListener('resize', check)
+    return () => window.removeEventListener('resize', check)
+  }, [])
+
   // keyboard shortcuts — SATU listener, baca nilai terkini melalui `kb` ref (di-set sebelum return)
   // supaya tak stale (dulu exportPng terperangkap tema lama) dan tak didaftar semula setiap curves/xDomain berubah.
   const kb = useRef({})
@@ -168,7 +189,13 @@ export default function App() {
       // "Labels" fokus kekal pada checkbox & semua shortcut senyap sehingga klik tempat lain)
       const typing = tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'color'].includes(t.type))
       if (typing || (t && t.isContentEditable)) return
-      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.ctrlKey || e.metaKey) {
+        // undo/redo EQ (di medan teks, biar undo teks asli browser)
+        if (k === 'z' && !e.shiftKey) { e.preventDefault(); kb.current.undo() }
+        else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); kb.current.redo() }
+        return
+      }
+      if (e.altKey) return
       switch (k) {
         case 's': kb.current.exportPng(); break
         case 'd': setDiffOn((v) => !v); break
@@ -372,15 +399,16 @@ export default function App() {
     setCollection((col) => {
       const out = inCollection(c.name)
         ? col.filter((x) => x.name !== c.name)
-        : [...col, { name: c.name, rig: c.rig, source: c.source, files: c.files, note: '' }]
+        : [...col, { name: c.name, rig: c.rig, source: c.source, files: c.files, note: '', tags: [], rating: 0 }]
       safeSetItem('collection', JSON.stringify(out))
       return out
     })
   }
 
-  const setCollectionNote = (name, note) => {
+  // patch: { note?, tags?, rating? }
+  const updateCollectionItem = (name, patch) => {
     setCollection((col) => {
-      const out = col.map((x) => (x.name === name ? { ...x, note } : x))
+      const out = col.map((x) => (x.name === name ? { ...x, ...patch } : x))
       safeSetItem('collection', JSON.stringify(out))
       return out
     })
@@ -567,8 +595,9 @@ export default function App() {
   const handleGraphContext = (action, freq, db) => {
     if (action === 'addFilter') {
       // tambah PK filter di freq itu, gain 0 — boleh drag lepas tu
+      recordHistory(null)
       const nf = [...eqFilters, { type: 'PK', freq: Math.round(freq), gain: 0, q: 1.41, enabled: true }]
-      const pa = calcPreamp(nf)
+      const pa = calcPre(nf)
       setEqFilters(nf)
       setEqPreamp(pa)
       setCurves((cs) => cs.map((c) => (c.name === eqForCurve ? { ...c, eqFilters: nf, preamp: pa } : c)))
@@ -594,6 +623,7 @@ export default function App() {
   // switch EQ target: pindah state dari curve baru; override filters/preamp kalau diberi (preset load)
   // kalau curve baru tiada EQ tapi global ada (right-click/import), attach global — jangan clear senyap
   const switchEqTarget = (name, filters, preamp) => {
+    if (filters !== undefined) recordHistory(null) // load preset = langkah yang boleh di-undo
     setEqForCurve(name)
     if (filters !== undefined) {
       setEqFilters(filters)
@@ -698,7 +728,62 @@ export default function App() {
   const eqCurve = useMemo(() => curves.find((c) => (c.id || c.name) === eqForCurve || c.name === eqForCurve) || null, [curves, eqForCurve])
 
   // targetName param membolehkan apply EQ ke curve spesifik tanpa bergantung pada state timing
-  const onFiltersChange = (filters, preamp, targetName) => {
+  // ── Undo/redo EQ ──
+  // Snapshot {filters, preamp, target} sebelum setiap mutasi. `key` menggabung mutasi berturut (drag node, menaip nombor)
+  // dalam 0.9s menjadi SATU langkah undo.
+  const undoStack = useRef([])
+  const redoStack = useRef([])
+  const lastRec = useRef({ key: null, t: 0 })
+  const [, setHistTick] = useState(0)
+  const recordHistory = (key) => {
+    const now = Date.now()
+    if (key && lastRec.current.key === key && now - lastRec.current.t < 900) { lastRec.current.t = now; return }
+    lastRec.current = { key, t: now }
+    undoStack.current.push({ filters: eqFilters, preamp: eqPreamp, target: eqForCurve })
+    if (undoStack.current.length > 100) undoStack.current.shift()
+    redoStack.current = []
+    setHistTick((n) => n + 1)
+  }
+  const restoreSnapshot = (s) => {
+    setEqFilters(s.filters)
+    setEqPreamp(s.preamp)
+    setEqForCurve(s.target)
+    setCurves((cs) => cs.map((c) => (c.name === s.target ? { ...c, eqFilters: s.filters, preamp: s.preamp } : c)))
+  }
+  const undo = () => {
+    const s = undoStack.current.pop()
+    if (!s) return
+    redoStack.current.push({ filters: eqFilters, preamp: eqPreamp, target: eqForCurve })
+    lastRec.current = { key: null, t: 0 }
+    restoreSnapshot(s)
+    setHistTick((n) => n + 1)
+    setStatus('Undid EQ change')
+  }
+  const redo = () => {
+    const s = redoStack.current.pop()
+    if (!s) return
+    undoStack.current.push({ filters: eqFilters, preamp: eqPreamp, target: eqForCurve })
+    lastRec.current = { key: null, t: 0 }
+    restoreSnapshot(s)
+    setHistTick((n) => n + 1)
+    setStatus('Redid EQ change')
+  }
+
+  // Pre-amp: auto (kira dari filter) atau override manual
+  const [preampOverride, setPreampOverride] = useState(null)
+  const calcPre = (nf) => (preampOverride !== null ? preampOverride : calcPreamp(nf))
+  const setPreampManual = (v) => {
+    recordHistory('preamp')
+    const next = v === null ? null : v
+    setPreampOverride(next)
+    const pa = next !== null ? next : calcPreamp(eqFilters)
+    setEqPreamp(pa)
+    setCurves((cs) => cs.map((c) => (c.name === eqForCurve ? { ...c, preamp: pa } : c)))
+  }
+
+  const onFiltersChange = (filters, preamp, targetName, historyKey) => {
+    recordHistory(historyKey || null)
+    preamp = preampOverride !== null ? preampOverride : preamp
     let target = targetName || eqForCurve
     if (!target) {
       // Import EQ / tarik dari device tanpa curve dipilih: lekatkan pada curve visible pertama
@@ -721,19 +806,26 @@ export default function App() {
     if (!eqFilters.length) return
     let nf
     if (patch === null) {
+      recordHistory(null)
       nf = eqFilters.filter((_, i) => i !== idx)
     } else {
+      recordHistory(`drag-${idx}`)
       nf = eqFilters.map((f, i) => (i === idx ? { ...f, ...patch } : f))
     }
-    const pa = calcPreamp(nf)
+    const pa = calcPre(nf)
     setEqFilters(nf)
     setEqPreamp(pa)
     setCurves((cs) => cs.map((c) => (c.name === eqForCurve ? { ...c, eqFilters: nf, preamp: pa } : c)))
   }
 
   // attach eq db function to curve for graph preview
+  // curve untuk PAPARAN: nama disembunyikan semasa blind test IEM (nama sebenar kekal di `curves` untuk logik)
+  const viewCurves = useMemo(
+    () => (maskNames ? curves.map((c) => (maskNames[c.name] ? { ...c, name: maskNames[c.name] } : c)) : curves),
+    [curves, maskNames]
+  )
   const graphCurves = useMemo(() => {
-    return curves.map((c) => {
+    return viewCurves.map((c) => {
       if (c.eqFilters && c.eqFilters.length) {
         const fs = 48000
         return {
@@ -743,7 +835,7 @@ export default function App() {
       }
       return c
     })
-  }, [curves])
+  }, [viewCurves])
 
   const target = useMemo(() => {
     if (!selectedTarget) return null
@@ -919,6 +1011,18 @@ export default function App() {
     if (!window.api) return
     setStatus('Fetching URL…')
     try {
+      // pautan kongsi squig.link (?share=A,B) → muat turun L/R setiap model, purata
+      if (/squig\.link/i.test(u) && /[?&]share=/.test(u)) {
+        const res = await window.api.importSquig(u)
+        const avg = (L, R) => {
+          if (L && R) { const n = Math.min(L.length, R.length); return L.slice(0, n).map(([f, v], i) => [f, (v + R[i][1]) / 2]) }
+          return L || R
+        }
+        const added = addImportedCurves(res.curves.map((c) => ({ name: c.name, points: avg(c.channels.L, c.channels.R) })), res.site)
+        if (added) setUrl('')
+        if (res.failed.length) setStatus(`Imported ${added} from ${res.site}. Not found: ${res.failed.join(', ')}`)
+        return
+      }
       const raw = await window.api.importUrl(u)
       if (addImportedCurves(parseData(raw), raw.name || 'URL')) setUrl('')
     } catch (e) {
@@ -1030,8 +1134,14 @@ export default function App() {
 
   const zoomPreset = (range) => setXDomain(range)
 
+  const viewVisible = viewCurves.filter((c) => !c.hidden)
+  // Rig berbeza pada graf yang sama → perbezaan 2–5k / 7–10k mungkin artifak rig
+  const rigClass = (r) => (/4620|5128/i.test(r || '') ? '5128' : r === '711' || r === 'EARS + 711' ? '711' : null)
+  const rigsOnGraph = new Set(viewVisible.filter((c) => c.rig !== 'custom' && c.rig !== 'sim').map((c) => rigClass(c.rig)).filter(Boolean))
+  const mixedRigs = rigsOnGraph.has('5128') && rigsOnGraph.has('711')
+
   // nilai terkini untuk listener keyboard (didaftar sekali, lihat useEffect shortcut di atas)
-  kb.current = { exportPng, curves, xDomain, setCurveField }
+  kb.current = { exportPng, curves, xDomain, setCurveField, undo, redo }
 
   return (
     <div className="app">
@@ -1065,6 +1175,13 @@ export default function App() {
             hearingProfile={hearingProfile}
             appFilters={eqFilters}
             appPreamp={eqPreamp}
+            onUndo={undo}
+            onRedo={redo}
+            canUndo={undoStack.current.length > 0}
+            canRedo={redoStack.current.length > 0}
+            preampOverride={preampOverride}
+            onPreampOverride={setPreampManual}
+            blind={blind}
             onApplyToDevice={async () => {
               const fn = devicePushRef.current
               if (!fn || !deviceConnected) return 'no-device'
@@ -1093,11 +1210,21 @@ export default function App() {
             <h3>Equalizer APO — PC-wide EQ</h3>
             <p className="hint">Export config.txt for Equalizer APO (free Windows EQ). All PC audio (Spotify, YouTube, games) follows your EQ — no dongle needed.</p>
             <ApoExport filters={eqFilters} preamp={eqPreamp} />
+            <h3>Export for your player</h3>
+            <p className="hint">One click for Poweramp, Wavelet, JamesDSP, Equalizer APO / Peace, squig.link and JSON.</p>
+            <ExportProfiles filters={eqFilters} preamp={eqPreamp} curveName={eqCurve ? eqCurve.name : 'EQ'} />
             <h3>Find Similar IEMs</h3>
             <p className="hint">Scan database for IEMs with closest FR shape to the selected curve.</p>
             <FindSimilar curve={eqCurve || curves.filter((c) => !c.hidden)[0]} models={models} onLoad={addModel} />
             <h3>Blind A/B Test</h3>
-            <BlindTest curves={curves.filter((c) => !c.hidden)} />
+            <BlindTest
+              curves={curves.filter((c) => !c.hidden)}
+              blind={blind}
+              setBlind={setBlind}
+              hasEq={eqFilters.some((f) => f.enabled !== false)}
+              onGoEq={() => setActiveTab('eq')}
+              setMaskNames={setMaskNames}
+            />
             <UnitVarianceCompare curves={curves.filter((c) => !c.hidden)} />
             <CrossoverSim
               curves={curves.filter((c) => !c.hidden)}
@@ -1163,10 +1290,10 @@ export default function App() {
             <h2>Import</h2>
             <button onClick={handleImportFile}>Import file (CSV/JSON)…</button>
             <div className="row">
-              <input type="text" placeholder="URL to CSV/JSON" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleImportUrl() }} aria-label="Import URL" />
+              <input type="text" placeholder="URL to CSV/JSON or squig.link share" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleImportUrl() }} aria-label="Import URL" />
               <button onClick={handleImportUrl}>Fetch</button>
             </div>
-            <p className="hint">CSV: "freq,db" per line. Multi-column & JSON supported.</p>
+            <p className="hint">CSV: "freq,db" per line. Multi-column & JSON supported. Or paste a squig.link share link (…squig.link/?share=…) to load a friend's whole graph.</p>
             <h2>Share / Preset</h2>
             <div className="row">
               <button onClick={shareState}>Save state…</button>
@@ -1203,33 +1330,14 @@ export default function App() {
             )}
             <p className="hint">Custom targets appear in the Target & AutoEQ dropdowns instantly.</p>
             <h2>My Collection</h2>
-            {curves.filter((c) => c.rig !== 'custom' && c.rig !== 'sim').length > 0 && (
-              <div className="row">
-                <select onChange={(e) => { if (e.target.value) { toggleCollection(curves.find((c) => c.name === e.target.value)); e.target.value = '' } }}>
-                  <option value="">＋ Add to collection…</option>
-                  {curves.filter((c) => c.rig !== 'custom' && c.rig !== 'sim' && !inCollection(c.name)).map((c) => (
-                    <option key={c.name} value={c.name}>{c.name}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-            {collection.length > 0 && (
-              <ul className="quick-list">
-                {collection.map((c) => (
-                  <li key={c.name}>
-                    <button className="model-btn" onClick={() => addModel(c)} title="Add to graph">
-                      <span className="mname">🎧 {c.name}</span>
-                      <span className="rm" onClick={(e) => { e.stopPropagation(); toggleCollection(c) }} title="Remove from collection">×</span>
-                    </button>
-                    <input
-                      type="text" placeholder="note… (EQ used, etc.)" defaultValue={c.note}
-                      onBlur={(e) => setCollectionNote(c.name, e.target.value)}
-                      style={{ width: '100%', marginTop: 2, fontSize: 11 }}
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
+            <Collection
+              collection={collection}
+              curves={curves}
+              onAdd={addModel}
+              onRemove={toggleCollection}
+              onUpdate={updateCollectionItem}
+              onAddFromGraph={(name) => { const c = curves.find((x) => x.name === name); if (c) toggleCollection(c) }}
+            />
             <h2>Workspaces</h2>
             <div className="row">
               <button onClick={saveWorkspace}>💾 Save workspace</button>
@@ -1386,7 +1494,7 @@ export default function App() {
             <button onClick={recolor} title="Shuffle curve colours">🎨 Recolor</button>
             <button onClick={exportPng} title="Export graph as PNG (S)">📷 PNG</button>
             <button onClick={() => setShowHelp(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
-            <button onClick={() => setSidebarCollapsed(!sidebarCollapsed)} title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}>{sidebarCollapsed ? '☰ Sidebar' : '✕ Sidebar'}</button>
+            <button onClick={() => { autoCollapsed.current = false; setSidebarCollapsed(!sidebarCollapsed) }} title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}>{sidebarCollapsed ? '☰ Sidebar' : '✕ Sidebar'}</button>
           </div>
         </div>
 
@@ -1445,16 +1553,24 @@ export default function App() {
         <div className="main-bottom">
         {diffCurve && (
           <p className="hint diff-note">
-            A−B diff: {curves.filter((c) => !c.hidden)[0]?.name} − {curves.filter((c) => !c.hidden)[1]?.name} (yellow dashed line)
+            A−B diff: {viewCurves.filter((c) => !c.hidden)[0]?.name} − {viewCurves.filter((c) => !c.hidden)[1]?.name} (yellow dashed line)
           </p>
         )}
 
-        {target && curves.length > 0 && (
-          <ScorePanel curves={curves.filter((c) => !c.hidden)} targets={{ ...targets, ...(selectedTarget.startsWith('custom:') ? { [selectedTarget]: target } : {}) }} selectedTarget={selectedTarget} />
+        {mixedRigs && (
+          <p className="warn-msg">⚠ Curves from different rigs (5128 and 711) are on the graph. Differences around 2–5 kHz and 7–10 kHz can be rig artefacts, not real tuning differences.</p>
         )}
 
-        {curves.filter((c) => !c.hidden).length > 0 && (
-          <CompareTable curves={curves.filter((c) => !c.hidden)} />
+        {target && curves.length > 0 && (
+          <ScorePanel curves={viewVisible} targets={{ ...targets, ...(selectedTarget.startsWith('custom:') ? { [selectedTarget]: target } : {}) }} selectedTarget={selectedTarget} />
+        )}
+
+        {target && viewVisible.length > 0 && target.points && (
+          <DeviationPanel curves={viewVisible} targetPoints={adjustPoints(target.points, targetAdj)} targetName={selectedTarget.replace(/^custom:/, '')} />
+        )}
+
+        {viewVisible.length > 0 && (
+          <CompareTable curves={viewVisible} />
         )}
 
         <p className="status">{status}</p>
@@ -1470,8 +1586,8 @@ export default function App() {
                 <td>
                   <input type="color" value={c.color} onChange={(e) => setCurveField(c.id || c.name, 'color', e.target.value)} className="color-input" aria-label={`Colour of ${c.name}`} />
                 </td>
-                <td className="cname" title={c.name}>
-                  {c.name}
+                <td className="cname" title={maskNames?.[c.name] || c.name}>
+                  {maskNames?.[c.name] || c.name}
                   {c.eqFilters && c.eqFilters.length > 0 && <span className="eqbadge" title={`${c.eqFilters.length} EQ filters`}>EQ</span>}
                 </td>
                 <td>{RIG_LABEL[c.rig] || c.rig}</td>

@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
-import { autoEQ, calcPreamp, eqToText, parseEqText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, SOUND_SIGNATURES } from './dsp'
+import { autoEQ, calcPreamp, eqToText, parseEqText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, SOUND_SIGNATURES } from './dsp'
 
 const MAX_LIVE = 16 // biquad pra-bina — tambah/buang filter semasa main tak perlu restart audio
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
@@ -36,17 +36,15 @@ function NumField({ value, onCommit, limits, step, label }) {
   )
 }
 
-export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve, targetPoints, curves = [], deviceConstraints, customTargets = {}, hearingProfile, appFilters, appPreamp, onApplyToDevice }) {
+export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve, targetPoints, curves = [], deviceConstraints, customTargets = {}, hearingProfile, appFilters, appPreamp, onApplyToDevice, onUndo, onRedo, canUndo, canRedo, preampOverride, onPreampOverride, blind }) {
   const [filters, setFilters] = useState([])
-  const [preamp, setPreamp] = useState(0)
+  // preamp dimiliki App (boleh di-override manual) — tiada salinan setempat yang boleh tak segerak
+  const preamp = appPreamp ?? 0
 
-  // sync dari App state (load preset, share import, device pull) — EqPanel jadi controlled
+  // sync dari App state (load preset, share import, device pull, undo/redo) — EqPanel jadi controlled
   useEffect(() => {
     if (appFilters !== undefined) setFilters(appFilters)
   }, [appFilters])
-  useEffect(() => {
-    if (appPreamp !== undefined) setPreamp(appPreamp)
-  }, [appPreamp])
   const [autoOpts, setAutoOpts] = useState({ maxFilters: 8, freqMin: 40, freqMax: 10000, gainMax: 12 })
   const [autoTarget, setAutoTarget] = useState('')
   const [autoBusy, setAutoBusy] = useState(false)
@@ -61,10 +59,17 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
   const [eqOn, setEqOn] = useState(true)
   const [useHearing, setUseHearing] = useState(false)
   const [trackName, setTrackName] = useState('')
+  const [trackPeak, setTrackPeak] = useState(null) // dBFS puncak fail audio (untuk ramalan clipping)
+  const [analyzing, setAnalyzing] = useState(false)
+  const [levelMatch, setLevelMatch] = useState(true)
+  const [rigComp, setRigComp] = useState(false)
   // A/B mode: null = off, 'A' = EQ bypassed (original), 'B' = EQ active
   const [ab, setAb] = useState(null)
-  // effective EQ state: A/B 'A' overrides eqOn
-  const eqActive = ab === 'A' ? false : eqOn
+  // Blind test (mod EQ vs asal): pilihan tersembunyi menentukan sama ada EQ aktif; level-match dipaksa
+  const blindEq = blind && blind.mode === 'eq' && !blind.done ? blind.side === blind.eqOpt : null
+  const blindRunning = blindEq !== null
+  // effective EQ state: blind > A/B 'A' > eqOn
+  const eqActive = blindRunning ? blindEq : ab === 'A' ? false : eqOn
 
   const ctxRef = useRef(null)
   const nodesRef = useRef(null)
@@ -73,7 +78,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
   const pinkBufRef = useRef(null)
   // nilai terkini untuk laluan async (decode fail, setTimeout) — elak stale closure
   const latest = useRef({})
-  latest.current = { filters, preamp, eqActive, volume, balance, tone }
+  latest.current = { filters, preamp, eqActive, volume, balance, tone, levelMatch: levelMatch || blindRunning }
 
   // cleanup audio context bila component unmount
   useEffect(() => {
@@ -119,9 +124,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
 
   const updateFilters = (nf) => {
     setFilters(nf)
-    const pa = calcPreamp(nf)
-    setPreamp(pa)
-    onFiltersChange(nf, pa, selectedCurve?.name)
+    onFiltersChange(nf, calcPreamp(nf), selectedCurve?.name) // App menggunakan override manual kalau ada
   }
 
   const addFilter = () => {
@@ -130,10 +133,8 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
 
   const editFilter = (i, field, val) => {
     const nf = filters.map((f, j) => (j === i ? { ...f, [field]: val } : f))
-    const pa = calcPreamp(nf)
     setFilters(nf)
-    setPreamp(pa)
-    onFiltersChange(nf, pa, selectedCurve?.name)
+    onFiltersChange(nf, calcPreamp(nf), selectedCurve?.name, `edit-${i}-${field}`) // kunci: gabung ketukan berturut jadi satu langkah undo
   }
 
   const removeFilter = (i) => updateFilters(filters.filter((_, j) => j !== i))
@@ -175,7 +176,13 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
       targetPointsList = t.points
       targetLabel = t.name || autoTarget.slice(7) // tanpa prefix "target:" dalam mesej
     }
-    const meas = selectedCurve.points
+    let meas = selectedCurve.points
+    // Kompensasi rig (anggaran kasar): ungkapkan ukuran dalam rig yang sama dengan target
+    if (rigComp && autoTarget.startsWith('target:')) {
+      const cRig = rigOfCurve(selectedCurve)
+      const tRig = rigOfTarget(autoTarget.slice(7))
+      if (cRig !== tRig) meas = meas.map(([f, v]) => [f, v + rigOffsetDb(cRig, tRig, f)])
+    }
     const curveName = selectedCurve.name
     // AutoEQ ialah kerja CPU segerak — tunjuk "Running…" & beri browser peluang paint dulu
     setAutoBusy(true)
@@ -214,7 +221,6 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
       const { filters: f, preamp: pa } = parseEqText(raw)
       if (!f.length) throw new Error('no "Filter N: ON PK Fc … Hz Gain … dB Q …" lines found')
       setFilters(f)
-      setPreamp(pa)
       onFiltersChange(f, pa, selectedCurve?.name)
       setStatus(`Imported ${f.length} filters`)
     } catch (e) {
@@ -233,9 +239,12 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
   const applyEq = (n) => {
     const ctx = ctxRef.current
     if (!n || !ctx) return
-    const { filters: fl, preamp: pa, eqActive: on } = latest.current
+    const { filters: fl, preamp: pa, eqActive: on, levelMatch: lm } = latest.current
     const t = ctx.currentTime
-    n.preGain.gain.setTargetAtTime(on ? Math.pow(10, (pa || 0) / 20) : 1, t, 0.015)
+    // LEVEL-MATCH: versi EQ dipotong pre-amp jadi lebih perlahan → "kalah" dalam A/B. Versi bypass kini
+    // diselaraskan ke purata aras EQ (100Hz–8kHz) supaya perbandingan adil.
+    const bypassGain = lm ? Math.pow(10, eqMeanDb(fl, pa) / 20) : 1
+    n.preGain.gain.setTargetAtTime(on ? Math.pow(10, (pa || 0) / 20) : bypassGain, t, 0.015)
     n.bq.forEach((bq, i) => {
       const f = fl[i]
       const active = on && f && f.enabled !== false
@@ -255,12 +264,41 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
     n.pan.pan.setTargetAtTime(clamp(b / 50, -1, 1), ctx.currentTime, 0.02)
   }
 
-  useEffect(() => { if (nodesRef.current) applyEq(nodesRef.current) }, [filters, preamp, eqActive])
+  useEffect(() => { if (nodesRef.current) applyEq(nodesRef.current) }, [filters, preamp, eqActive, levelMatch, blindRunning])
   useEffect(() => { if (nodesRef.current) applyLevels(nodesRef.current) }, [volume, balance])
   useEffect(() => {
     const n = nodesRef.current
     if (n && n.kind === 'tone' && ctxRef.current) n.source.frequency.setTargetAtTime(tone, ctxRef.current.currentTime, 0.01)
   }, [tone])
+
+  // dekod fail audio sekali (cache) — dikongsi oleh Play dan analisis clipping
+  const getFileBuffer = async (ctx) => {
+    if (fileBufRef.current.path !== fileRef.current) {
+      setStatus('Decoding track…')
+      const data = await (await fetch(fileRef.current)).arrayBuffer()
+      fileBufRef.current = { path: fileRef.current, buf: await ctx.decodeAudioData(data) }
+      setStatus('')
+    }
+    return fileBufRef.current.buf
+  }
+
+  // Aras puncak sampel trek (dBFS) → ramalan sama ada EQ akan clip
+  const analyzeTrack = async () => {
+    if (!fileRef.current) { setStatus('Load an audio track first'); return }
+    setAnalyzing(true)
+    try {
+      const buf = await getFileBuffer(ensureCtx())
+      let peak = 0
+      for (let c = 0; c < buf.numberOfChannels; c++) {
+        const d = buf.getChannelData(c)
+        for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a }
+      }
+      setTrackPeak(peak > 0 ? 20 * Math.log10(peak) : -120)
+    } catch (e) {
+      setStatus(`Could not analyze track: ${e.message}`)
+    }
+    setAnalyzing(false)
+  }
 
   const stopSource = () => {
     const n = nodesRef.current
@@ -295,14 +333,9 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
     } else if (source === 'file') {
       if (!fileRef.current) { setStatus('Load an audio track first (Load track…)'); return }
       try {
-        if (fileBufRef.current.path !== fileRef.current) {
-          setStatus('Decoding track…')
-          const data = await (await fetch(fileRef.current)).arrayBuffer()
-          fileBufRef.current = { path: fileRef.current, buf: await ctx.decodeAudioData(data) }
-          setStatus('')
-        }
+        const buf = await getFileBuffer(ctx)
         const bs = ctx.createBufferSource()
-        bs.buffer = fileBufRef.current.buf
+        bs.buffer = buf
         bs.loop = true // loop supaya A/B toggle tak hentikan lagu
         src = bs
       } catch (e) {
@@ -355,6 +388,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
     if (p) {
       fileRef.current = p
       fileBufRef.current = { path: null, buf: null }
+      setTrackPeak(null)
       const name = decodeURIComponent(p.split('/').pop())
       setTrackName(name)
       setStatus(`Track loaded: ${name}`)
@@ -380,8 +414,20 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
     <div className="eqpanel">
       <div className="row eqheader">
         <h3>EQ</h3>
-        <label className="chk"><input type="checkbox" checked={eqOn} onChange={(e) => setEqOn(e.target.checked)} /> EQ active</label>
-        <span className="preamp" title="Pre-amp calculated to prevent clipping from boosts">Pre-amp {preamp.toFixed(1)} dB</span>
+        <label className="chk"><input type="checkbox" checked={eqOn} disabled={blindRunning} onChange={(e) => setEqOn(e.target.checked)} /> EQ active</label>
+        <span className="undo-group" role="group" aria-label="History">
+          <button onClick={onUndo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+          <button onClick={onRedo} disabled={!canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
+        </span>
+      </div>
+      <div className="row preamp-row">
+        <label className="tb-inline" title="Negative pre-amp prevents clipping when filters boost. Auto = just enough to cancel the biggest boost.">
+          Pre-amp
+          <NumField value={+preamp.toFixed(1)} onCommit={(v) => onPreampOverride && onPreampOverride(v)} limits={[-30, 10]} step="0.5" label="Pre-amp (dB)" /> dB
+        </label>
+        {preampOverride !== null && preampOverride !== undefined
+          ? <button className="mini-btn" onClick={() => onPreampOverride(null)} title="Go back to the automatic value">Manual · use auto ({calcPreamp(filters).toFixed(1)})</button>
+          : <span className="hint" style={{ margin: 0 }}>auto</span>}
       </div>
 
       <label className="field-label">
@@ -449,7 +495,12 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
         )}
       </div>
       {autoTarget.startsWith('target:') && compat(autoTarget.slice(7)) === 'mismatch' && (
-        <p className="warn-msg">⚠ Rig mismatch: {rigOfCurve(selectedCurve)} measurement vs {rigOfTarget(autoTarget.slice(7))} target — ear gain region (2-4kHz) may be off by several dB. Select a target from the same rig for accurate results.</p>
+        <div className="warn-msg">
+          ⚠ Rig mismatch: {rigOfCurve(selectedCurve)} measurement vs {rigOfTarget(autoTarget.slice(7))} target — the 2–5 kHz and 7–10 kHz regions can read several dB differently between rigs. Prefer a target from the same rig.
+          <label className="chk" style={{ display: 'flex', marginTop: 4 }} title="Shifts the measurement by a rough generic 5128↔711 offset before running AutoEQ. Verify by ear.">
+            <input type="checkbox" checked={rigComp} onChange={(e) => setRigComp(e.target.checked)} /> Compensate the rig difference (rough estimate, ≈ ±4 dB at most)
+          </label>
+        </div>
       )}
       {autoTarget.startsWith('target:') && compat(autoTarget.slice(7)) === 'warn' && (
         <p className="warn-msg">⚠ IEM measurement vs headphone target (or vice versa) — results may sound odd.</p>
@@ -502,6 +553,43 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
         <button onClick={importEq}>Import EQ</button>
       </div>
 
+      {filters.some((f) => f.enabled !== false) && (() => {
+        // Headroom: perbandingan pre-amp auto (selamat) vs semasa, + ramalan clipping untuk fail audio
+        const peak = eqPeakBoostDb(filters)
+        const auto = calcPreamp(filters)
+        const row = (label, pa) => {
+          const net = peak + pa // boost bersih selepas pre-amp (kes terburuk di frekuensi puncak)
+          const pred = trackPeak === null ? null : trackPeak + net
+          return (
+            <tr key={label}>
+              <td>{label}</td>
+              <td>{pa.toFixed(1)} dB</td>
+              <td className={net > 0.05 ? 'neg' : 'pos'}>{net > 0.05 ? `+${net.toFixed(1)}` : net.toFixed(1)} dB</td>
+              <td className={pred !== null && pred > 0 ? 'neg' : ''}>{pred === null ? '—' : `${pred.toFixed(1)} dBFS${pred > 0 ? ' ⚠ clips' : ''}`}</td>
+            </tr>
+          )
+        }
+        return (
+          <div className="headroom">
+            <h3>Headroom</h3>
+            <table className="manage compare" aria-label="Pre-amp and clipping comparison">
+              <thead><tr><th scope="col">Pre-amp</th><th scope="col">Value</th><th scope="col" title="Largest remaining boost at the filter peak">Net boost</th><th scope="col" title="Track peak + net boost, worst case">Predicted peak</th></tr></thead>
+              <tbody>
+                {row('Auto (safe)', auto)}
+                {Math.abs(preamp - auto) > 0.05 && row('Current', preamp)}
+                {row('None (0 dB)', 0)}
+              </tbody>
+            </table>
+            <div className="row">
+              <button className="mini-btn" onClick={analyzeTrack} disabled={analyzing || !fileRef.current} title={fileRef.current ? 'Measure the loaded track’s peak level' : 'Load an audio file in Audition first'}>
+                {analyzing ? 'Analyzing…' : trackPeak === null ? 'Check clipping on loaded track' : `Track peak ${trackPeak.toFixed(1)} dBFS — re-check`}
+              </button>
+            </div>
+            <p className="hint">Worst case assumes the track is at its peak level exactly where the EQ boosts most.</p>
+          </div>
+        )
+      })()}
+
       {deviceConstraints && filters.length > 0 && (() => {
         const maxG = deviceConstraints.maxGain ?? 12
         const maxF = deviceConstraints.maxFilters ?? 10
@@ -526,19 +614,28 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
             <option value="file">Audio file</option>
           </select>
           <button className="primary" onClick={play}>{playing ? '■ Stop' : '▶ Play'}</button>
-          <button
-            className={ab === 'B' ? 'primary' : ''}
-            onClick={startStopAb}
-            title="Compare original (A) and EQ'd (B) while playing"
-          >
-            {ab === null ? 'A/B compare' : '■ Stop A/B'}
-          </button>
-          {ab !== null && (
+          {!blindRunning && (
+            <button
+              className={ab === 'B' ? 'primary' : ''}
+              onClick={startStopAb}
+              title="Compare original (A) and EQ'd (B) while playing"
+            >
+              {ab === null ? 'A/B compare' : '■ Stop A/B'}
+            </button>
+          )}
+          {!blindRunning && ab !== null && (
             <button className="primary" onClick={() => setAb(ab === 'A' ? 'B' : 'A')} title="Toggle between original (A) and EQ'd (B)">
               {ab === 'A' ? '▶ A: Original' : '▶ B: With EQ'}
             </button>
           )}
         </div>
+        {blindRunning
+          ? <p className="warn-msg" role="status">Blind test running — switch “Option 1 / 2” in Tools → Blind A/B. Levels are matched automatically.</p>
+          : (
+            <label className="chk" style={{ marginTop: 6 }} title="Raises or lowers the bypassed (A) signal to the average level of the EQ'd (B) signal, so the louder one doesn't sound better">
+              <input type="checkbox" checked={levelMatch} onChange={(e) => setLevelMatch(e.target.checked)} /> Level-match A/B ({eqMeanDb(filters, preamp) >= 0 ? '+' : ''}{eqMeanDb(filters, preamp).toFixed(1)} dB)
+            </label>
+          )}
         <p className="hint">Start with the volume low — EQ boosts and pink noise can be louder than they look. Edits to filters are heard live while playing.</p>
         {source === 'tone' && (
           <div className="row">
