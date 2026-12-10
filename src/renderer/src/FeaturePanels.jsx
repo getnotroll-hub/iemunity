@@ -1,5 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
-import { biquadCoeffs, biquadDb } from './dsp'
+import { biquadCoeffs, biquadDb, binomialTwoSided, harmanPprOverEar, rigClassOfRig, rigClassOfTarget } from './dsp'
+import { calcPreferenceScore } from './Stats'
+export { binomialTwoSided }
 
 function rmsDist(a, b, from = 40, to = 10000) {
   if (!a?.length || !b?.length) return Infinity
@@ -106,6 +108,84 @@ export function FindSimilar({ curve, models, onLoad }) {
   )
 }
 
+// ── Susun pangkalan data ikut sasaran ──
+// Muat turun (dan cache) ukuran setiap model dalam sampel, kemudian skor terhadap sasaran terpilih. Skor = padanan RMS;
+// untuk rig over-ear dipaparkan juga PPR Harman (model over-ear sahaja). Hanya model dengan kelas rig yang sama dengan target.
+export function RankByTarget({ models, target, targetName, onLoad }) {
+  const [results, setResults] = useState(null)
+  const [scanning, setScanning] = useState(false)
+  const [progress, setProgress] = useState('')
+  const [scanSize, setScanSize] = useState(300)
+  const cancelRef = useRef(false)
+
+  const run = async () => {
+    if (!target || !target.points || !window.api) return
+    setScanning(true)
+    setResults(null)
+    cancelRef.current = false
+    const cls = rigClassOfTarget(targetName)
+    const pool = models.filter((m) => rigClassOfRig(m.rig) === cls)
+    const stride = Math.max(1, pool.length / scanSize)
+    const candidates = []
+    for (let k = 0; k < scanSize && Math.floor(k * stride) < pool.length; k++) candidates.push(pool[Math.floor(k * stride)])
+    const scored = []
+    const BATCH = 20
+    for (let i = 0; i < candidates.length; i += BATCH) {
+      if (cancelRef.current) break
+      setProgress(`Scoring ${i}/${candidates.length}…`)
+      const batch = candidates.slice(i, i + BATCH)
+      const settled = await Promise.allSettled(batch.map((m) => window.api.dbMeasurements(m.name, m.rig, m.source)))
+      settled.forEach((res, j) => {
+        if (res.status !== 'fulfilled' || !res.value) return
+        const pts = res.value.AVG || res.value.L || res.value.R
+        const r = pts && pts.length > 1 ? calcPreferenceScore(pts, target.points) : null
+        if (!r) return
+        const ppr = cls === 'over-ear' ? harmanPprOverEar(pts, target.points) : null
+        scored.push({ model: batch[j], score: r.score, rms: r.rms, ppr: ppr ? Math.round(ppr.score) : null })
+      })
+    }
+    scored.sort((a, b) => b.score - a.score || a.rms - b.rms)
+    setResults(scored.slice(0, 10))
+    setProgress(cancelRef.current ? `Stopped — ${scored.length} scored` : `${scored.length} scored of ${pool.length.toLocaleString()} ${cls} models`)
+    setScanning(false)
+  }
+
+  return (
+    <div className="rankpanel">
+      <div className="row">
+        <button className="primary" onClick={run} disabled={scanning || !target} title={target ? '' : 'Choose a target in the toolbar first'}>
+          {scanning ? 'Scoring…' : '🏆 Rank vs target'}
+        </button>
+        {scanning
+          ? <button onClick={() => { cancelRef.current = true }}>Stop</button>
+          : (
+            <label className="tb-inline">Sample
+              <select value={scanSize} onChange={(e) => setScanSize(+e.target.value)} style={{ flex: 'none' }}>
+                {[150, 300, 800, 2000].map((n) => <option key={n} value={n}>{n} models</option>)}
+              </select>
+            </label>
+          )}
+      </div>
+      {!target && <p className="hint">Pick a target in the toolbar, then rank models measured on the same rig type.</p>}
+      {progress && <p className="hint" role="status">{progress}</p>}
+      {results && results.length > 0 && (
+        <ul className="quick-list">
+          {results.map((r, i) => (
+            <li key={`${r.model.name}|${r.model.rig}|${i}`}>
+              <button className="model-btn" onClick={() => onLoad(r.model)} title="Add to graph">
+                <span className="rank-n">{i + 1}</span>
+                <span className="mname">{r.model.name}</span>
+                {r.model.source && <span className="src-badge">{r.model.source}</span>}
+                <span className="rms">{r.score}{r.ppr !== null ? ` · PPR ${r.ppr}` : ''}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 // ── Blind test ──
 // Mod 1 "EQ vs original" (audio dalam app): dua pilihan rawak ke {asal, EQ} — level-match dipaksa dalam EqPanel,
 //   keputusan dikira selepas N percubaan dengan ujian binomial (p-value) supaya "ternyata dengar beza" bukan tekaan.
@@ -116,15 +196,6 @@ const randBit = () => {
   return a[0] & 1
 }
 
-// p-value dua-hala binomial (H0: p=0.5)
-export function binomialTwoSided(k, n) {
-  const logC = (nn, i) => { let s = 0; for (let j = 1; j <= i; j++) s += Math.log((nn - i + j) / j); return s }
-  const P = (i) => Math.exp(logC(n, i) - n * Math.LN2)
-  const pk = P(k)
-  let p = 0
-  for (let i = 0; i <= n; i++) if (P(i) <= pk + 1e-12) p += P(i)
-  return Math.min(1, p)
-}
 
 const loadHistory = () => {
   try { const h = JSON.parse(localStorage.getItem('blindHistory')); return Array.isArray(h) ? h : [] } catch (_) { return [] }

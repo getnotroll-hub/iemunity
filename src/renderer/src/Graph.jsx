@@ -103,7 +103,7 @@ const BANDS = [
   { name: 'Air', from: 10000, to: 20000 }
 ]
 
-export default function Graph({ theme = 'dark', curves, target, targetAdj, bounds, xDomain, setXDomain, yDomain, setYDomain, smoothing, normalize, normFreq, normDb, showLabels, inspector, showBands, diff, eqFilters, onEqFilterChange, unitVariance, onContextAction }) {
+export default function Graph({ theme = 'dark', curves, target, targetAdj, bounds, xDomain, setXDomain, yDomain, setYDomain, smoothing, normalize, normFreq, normDb, showLabels, inspector, showBands, diff, eqFilters, onEqFilterChange, unitVariance, onContextAction, editPoints, onEditPointChange }) {
   const P = PALETTE[theme === 'light' ? 'light' : 'dark']
   const strokeOf = (c) => (theme === 'light' ? shade(c, 0.28) : c)
   const [ctxMenu, setCtxMenu] = useState(null)
@@ -113,6 +113,19 @@ export default function Graph({ theme = 'dark', curves, target, targetAdj, bound
   const [hover, setHover] = useState(null)
   const dragRef = useRef(null)
   const filterDragRef = useRef(null)
+  const editDragRef = useRef(null) // seret titik editor target (menegak sahaja)
+  const [draggingEdit, setDraggingEdit] = useState(null)
+
+  // Lengkung editor target: interpolasi log-frekuensi antara titik kawalan + sedikit pelicinan
+  const editCurve = useMemo(() => {
+    if (!editPoints || editPoints.length < 2) return null
+    const dense = []
+    for (let i = 0; i <= 160; i++) {
+      const f = 20 * Math.pow(1000, i / 160)
+      dense.push([f, interp(editPoints, f)])
+    }
+    return smoothPoints(dense, 0.12)
+  }, [editPoints])
 
   // EQ filter nodes (draggable) — hanya bila ada filters
   const eqNodes = useMemo(() => {
@@ -245,6 +258,13 @@ export default function Graph({ theme = 'dark', curves, target, targetAdj, bound
     const px = p.x
     const py = p.y
 
+    // Editor target: titik kawalan diseret menegak (frekuensi tetap)
+    if (editDragRef.current !== null) {
+      const db = Math.round(Math.min(30, Math.max(-30, y0 + ((M.top + PH - py) / PH) * (y1 - y0))) * 10) / 10
+      if (onEditPointChange) onEditPointChange(editDragRef.current, db)
+      return
+    }
+
     // EQ filter node drag — freq = X axis, gain = Y axis
     if (filterDragRef.current) {
       const { idx } = filterDragRef.current
@@ -292,6 +312,8 @@ export default function Graph({ theme = 'dark', curves, target, targetAdj, bound
   const endDrag = () => {
     dragRef.current = null
     filterDragRef.current = null
+    editDragRef.current = null
+    setDraggingEdit(null)
     setDraggingFilter(null)
     setPanning(false)
   }
@@ -448,14 +470,49 @@ export default function Graph({ theme = 'dark', curves, target, targetAdj, bound
         )
       })}
 
-      {/* EQ filter nodes — draggable (freq=X, gain=Y), double-click delete */}
+      {/* Editor target: lengkung + titik kawalan yang boleh diseret menegak */}
+      {editCurve && (
+        <g clipPath={`url(#${clipId})`}>
+          <path d={toPath(editCurve.filter(([f]) => f >= x0 * 0.98 && f <= x1 * 1.02), xScale, yScale)} fill="none" stroke="#4fc3f7" style={{ stroke: "var(--accent, #4fc3f7)" }} strokeWidth={2.4} strokeDasharray="7 4" strokeLinecap="round" />
+        </g>
+      )}
+      {editPoints && editPoints.map(([f, db], i) => {
+        if (f < x0 || f > x1) return null
+        const cy = Math.min(M.top + PH, Math.max(M.top, yScale(db)))
+        const active = draggingEdit === i
+        return (
+          <g key={`te${i}`} className="edit-node" style={{ cursor: 'ns-resize' }}
+            tabIndex={0} role="slider" aria-label={`Target point at ${Math.round(f)} Hz`} aria-valuemin={-30} aria-valuemax={30} aria-valuenow={db}
+            onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); if (e.button === 0) { editDragRef.current = i; setDraggingEdit(i) } }}
+            onKeyDown={(e) => {
+              const step = e.shiftKey ? 2 : 0.5
+              if (e.key === 'ArrowUp') { e.preventDefault(); onEditPointChange && onEditPointChange(i, Math.round((db + step) * 10) / 10) }
+              else if (e.key === 'ArrowDown') { e.preventDefault(); onEditPointChange && onEditPointChange(i, Math.round((db - step) * 10) / 10) }
+            }}>
+            <title>{`${Math.round(f)} Hz · ${db > 0 ? '+' : ''}${(+db).toFixed(1)} dB — drag up/down, or use arrow keys`}</title>
+            <rect x={xScale(f) - 6} y={cy - 6} width={12} height={12} rx={3} fill="#4fc3f7" style={{ fill: "var(--accent, #4fc3f7)" }} fillOpacity={active ? 0.95 : 0.75} stroke={P.nodeStroke} strokeWidth={2} />
+          </g>
+        )
+      })}
+
+      {/* EQ filter nodes — draggable (freq=X, gain=Y), double-click delete; fokus papan kekunci: anak panah = laras, Delete = buang */}
       {eqNodes.map((f) => {
         if (f.freq < x0 || f.freq > x1) return null
         const isDragging = draggingFilter === f.idx
         const nx = xScale(f.freq)
         const ny = Math.min(M.top + PH, Math.max(M.top, yScale(Math.min(y1, Math.max(y0, f.gain)))))
+        const onNodeKey = (e) => {
+          if (!onEqFilterChange) return
+          const big = e.shiftKey
+          if (e.key === 'ArrowLeft') { e.preventDefault(); onEqFilterChange(f.idx, { freq: Math.max(20, Math.round(f.freq / (big ? 1.2 : 1.04))) }) }
+          else if (e.key === 'ArrowRight') { e.preventDefault(); onEqFilterChange(f.idx, { freq: Math.min(20000, Math.round(f.freq * (big ? 1.2 : 1.04))) }) }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); onEqFilterChange(f.idx, { gain: Math.min(24, Math.round((f.gain + (big ? 2 : 0.5)) * 10) / 10) }) }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); onEqFilterChange(f.idx, { gain: Math.max(-24, Math.round((f.gain - (big ? 2 : 0.5)) * 10) / 10) }) }
+          else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); onEqFilterChange(f.idx, null) }
+        }
         return (
-          <g key={`eq${f.idx}`} className="eq-node" onMouseDown={(e) => onFilterNodeDown(e, f.idx)} onDoubleClick={(e) => { e.stopPropagation(); onEqFilterChange && onEqFilterChange(f.idx, null) }} style={{ cursor: isDragging ? 'grabbing' : 'grab' }}>
+          <g key={`eq${f.idx}`} className="eq-node" tabIndex={0} role="slider" aria-label={`EQ filter ${f.idx + 1}: ${f.type} ${Math.round(f.freq)} Hz`} aria-valuetext={`${(+f.gain).toFixed(1)} dB`} onKeyDown={onNodeKey}
+            onMouseDown={(e) => onFilterNodeDown(e, f.idx)} onDoubleClick={(e) => { e.stopPropagation(); onEqFilterChange && onEqFilterChange(f.idx, null) }} style={{ cursor: isDragging ? 'grabbing' : 'grab' }}>
             <title>{`${f.type} ${Math.round(f.freq)} Hz · ${f.gain > 0 ? '+' : ''}${(+f.gain).toFixed(1)} dB · Q ${(+f.q).toFixed(2)} — drag to adjust, double-click to remove`}</title>
             <circle cx={nx} cy={ny} r={isDragging ? 16 : 14} fill={P.eq} fillOpacity={0.14} stroke="none" />
             <circle cx={nx} cy={ny} r={7} fill={isDragging ? P.eqDrag : P.eq} stroke={P.nodeStroke} strokeWidth={isDragging ? 2.5 : 2} />

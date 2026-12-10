@@ -1,19 +1,11 @@
 import React, { useState, useRef, useCallback } from 'react'
-import { parseEqText, graphicEqToText, eqToAutoEqParametric } from './dsp'
+import { parseEqText, graphicEqToText, eqToAutoEqParametric, eqToSquigParametric, eqToEqualizerApo } from './dsp'
 
 // ── Universal EQ format export/import ──
 // Squig.link / AutoEq / Wavelet / Peace format (.parametric / txt)
 
-export function eqToSquigParametric(filters, preamp) {
-  let out = `Preamp: ${preamp.toFixed(1)} dB\n`
-  let n = 0
-  for (const f of filters) {
-    if (f.enabled === false) continue
-    n++
-    out += `Filter ${n}: ON ${f.type} Fc ${f.freq.toFixed(1)} Hz Gain ${f.gain.toFixed(1)} dB Q ${f.q.toFixed(2)}\n`
-  }
-  return out
-}
+// (fungsi eksport format dipindah ke dsp.js supaya boleh diuji unit)
+export { eqToSquigParametric, eqToEqualizerApo }
 
 export function UniversalEqPanel({ filters, preamp, onFiltersFromDevice }) {
   const exportUniversal = async () => {
@@ -47,19 +39,6 @@ export function UniversalEqPanel({ filters, preamp, onFiltersFromDevice }) {
 // ── Equalizer APO export: config.txt untuk PC-wide EQ ──
 // APO filter type names: PK (peaking), LSC (low shelf), HSC (high shelf)
 // NOT "LSQ"/"HSQ" — APO akan baca sebagai PK (default) kalau nama salah
-const APO_TYPE = { PK: 'PK', LSQ: 'LSC', HSQ: 'HSC', LP: 'LPQ', HP: 'HPQ', LPQ: 'LPQ', HPQ: 'HPQ' }
-
-export function eqToEqualizerApo(filters, preamp) {
-  let out = `Preamp: ${preamp.toFixed(1)} dB\n`
-  let n = 0
-  for (const f of filters) {
-    if (f.enabled === false) continue
-    n++
-    const apoType = APO_TYPE[f.type] || 'PK'
-    out += `Filter ${n}: ON ${apoType} Fc ${f.freq.toFixed(1)} Hz Gain ${f.gain.toFixed(1)} dB Q ${f.q.toFixed(2)}\n`
-  }
-  return out
-}
 
 export function ApoExport({ filters, preamp }) {
   const exportApo = async () => {
@@ -81,6 +60,64 @@ export function ApoExport({ filters, preamp }) {
   return (
     <div className="row">
       <button onClick={exportApo}>🖥 Export Equalizer APO (PC-wide EQ)</button>
+    </div>
+  )
+}
+
+// ── Equalizer APO: terapkan terus (tanpa salin fail manual) ──
+export function ApoApply({ filters, preamp }) {
+  const [info, setInfo] = useState(null)
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [live, setLive] = useState(false)
+  const active = filters.filter((f) => f.enabled !== false)
+
+  const detect = () => {
+    if (!window.api?.apoDetect) return
+    window.api.apoDetect().then(setInfo).catch((e) => setMsg(e.message))
+  }
+  React.useEffect(detect, [])
+
+  const apply = async (quiet) => {
+    if (!window.api?.apoApply) return
+    setBusy(true)
+    try {
+      await window.api.apoApply(eqToEqualizerApo(filters, preamp))
+      if (!quiet) setMsg('Applied — all PC audio now uses this EQ')
+      detect()
+    } catch (e) {
+      setMsg(e.message)
+      setLive(false)
+    }
+    setBusy(false)
+  }
+  const off = async () => {
+    setBusy(true)
+    try { await window.api.apoDisable(); setMsg('EQ switched off in Equalizer APO'); setLive(false); detect() } catch (e) { setMsg(e.message) }
+    setBusy(false)
+  }
+
+  // sinkron langsung: tulis semula 0.7s selepas edit terakhir
+  React.useEffect(() => {
+    if (!live || !active.length) return undefined
+    const t = setTimeout(() => apply(true), 700)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, filters, preamp])
+
+  if (!info) return null
+  if (!info.found) return <p className="hint">{info.reason}. Install Equalizer APO to apply EQ system-wide with one click.</p>
+  return (
+    <div className="apoapply">
+      <p className="hint">Found at <code>{info.dir}</code>{info.active ? ' · EQ currently on' : ''}.</p>
+      <div className="row">
+        <button className="primary" disabled={busy || !active.length} onClick={() => apply(false)} title={active.length ? '' : 'Create some EQ filters first'}>⚡ Apply to Equalizer APO</button>
+        <button disabled={busy || !info.active} onClick={off}>Turn off</button>
+      </div>
+      <label className="chk" style={{ marginTop: 6 }}>
+        <input type="checkbox" checked={live} disabled={!active.length} onChange={(e) => setLive(e.target.checked)} /> Keep in sync while I edit
+      </label>
+      {msg && <p className="hint" role="status">{msg}</p>}
     </div>
   )
 }

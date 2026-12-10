@@ -5,11 +5,13 @@ import EqPanel from './EqPanel'
 import DevicePanel from './DevicePanel'
 import { ScorePanel, AmpCalc, CompareTable, DeviationPanel } from './Stats'
 import Collection from './Collection'
-import { UniversalEqPanel, CrossoverSim, HearingTest, ApoExport, ExportProfiles } from './Tools'
-import { FindSimilar, BlindTest, UnitVarianceNote, UnitVarianceCompare } from './FeaturePanels'
+import { UniversalEqPanel, CrossoverSim, HearingTest, ApoExport, ApoApply, ExportProfiles } from './Tools'
+import { FindSimilar, RankByTarget, BlindTest, UnitVarianceNote, UnitVarianceCompare } from './FeaturePanels'
 import PromptModal from './PromptModal'
 import { parseData } from './data'
-import { filterChainDb, calcPreamp, signaturePoints, SOUND_SIGNATURES } from './dsp'
+import { filterChainDb, calcPreamp, signaturePoints, SOUND_SIGNATURES, interpolate, TARGET_CTRL_FREQS, denseFromControlPoints } from './dsp'
+import { makeT, LANGS } from './i18n'
+import { buildReport } from './report'
 
 const COLORS = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#9575cd', '#4db6ac', '#e57373', '#ba68c8', '#a1887f', '#90a4ae', '#ffd54f', '#64b5f6']
 const RIG_LABEL = { 'Bruel & Kjaer 4620': '5128', 'GRAS 43AG-7': 'GRAS', 'EARS + 711': 'EARS+711', '711': '711', '5128-ish': '5128', 'HMS II.3': 'HMS', earbud: 'earbud', Rtings: 'Rtings', Innerfidelity: 'Innerfidelity', 'Headphone.com': 'HP.com' }
@@ -51,6 +53,7 @@ const SHORTCUTS = [
   ['Ctrl+Z / Ctrl+Y', 'Undo / redo EQ changes'],
   ['+ / −', 'Zoom frequency range'],
   ['Esc', 'Close menu / dialog'],
+  ['Arrows (EQ node focused)', 'Move the focused EQ node (Shift = bigger steps)'],
   ['?', 'Show this help'],
   ['Scroll / Drag', 'Zoom / pan on graph'],
   ['Right-click', 'Add EQ node, set target, pin curve'],
@@ -128,6 +131,9 @@ export default function App() {
       window.removeEventListener('mouseup', up)
     }
   }, [draggingSidebar, sidebarWidth])
+  const [lang, setLang] = useState(() => localStorage.getItem('lang') || 'en')
+  const t = React.useMemo(() => makeT(lang), [lang])
+  useEffect(() => { document.documentElement.lang = lang === 'ms' ? 'ms' : 'en'; safeSetItem('lang', lang) }, [lang])
   const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark')
   const [accent, setAccent] = useState(() => localStorage.getItem('accent') || 'cyan')
 
@@ -876,7 +882,7 @@ export default function App() {
       const next = [...cs]
       for (const p of valid) {
         if (next.length >= 10) break
-        const base = p.name || label
+        const base = p.name && p.name !== 'Imported' ? p.name : label // 'Imported' = nama generik parser → guna nama fail
         let name = base
         for (let k = 2; next.some((c) => c.name === name); k++) name = `${base} (${k})`
         names.push(name)
@@ -884,7 +890,7 @@ export default function App() {
       }
       return next
     })
-    setStatus(`Imported ${valid.length > 1 ? `${valid.length} curves` : `"${valid[0].name || label}"`} from ${label}${curvesRef.current.length + valid.length > 10 ? ' (max 10 curves — extras skipped)' : ''}`)
+    setStatus(`Imported ${valid.length > 1 ? `${valid.length} curves` : `"${valid[0].name && valid[0].name !== 'Imported' ? valid[0].name : label}"`} from ${label}${curvesRef.current.length + valid.length > 10 ? ' (max 10 curves — extras skipped)' : ''}`)
     return valid.length
   }
 
@@ -1030,6 +1036,86 @@ export default function App() {
     }
   }
 
+  // ── Editor target interaktif: 16 titik kawalan diseret menegak pada graf ──
+  const [targetEdit, setTargetEdit] = useState(null) // { name, pts:[[f,db]], origin:[[f,db]] }
+  const startTargetEdit = () => {
+    let base = null
+    if (target && target.points && target.points.length > 1) {
+      let pts = adjustPoints(target.points, targetAdj)
+      const off = normalize ? (normDb || 0) - interpolate(pts, normFreq) : 0
+      base = pts.map(([f, v]) => [f, v + off])
+    }
+    const pts = TARGET_CTRL_FREQS.map((f) => [f, base ? Math.round(interpolate(base, f) * 10) / 10 : 0])
+    setTargetEdit({ name: target ? `${target.name} (edited)` : 'My target', pts, origin: pts.map((p) => [...p]) })
+    setStatus('Drag the squares on the graph (or focus one and use ↑ ↓). Save when you are happy.')
+  }
+  const editTargetPoint = (i, db) => setTargetEdit((te) => (te ? { ...te, pts: te.pts.map((p, j) => (j === i ? [p[0], db] : p)) } : te))
+  const saveTargetEdit = () => {
+    const name = (targetEdit?.name || '').trim()
+    if (!name) { setStatus('Give the target a name first'); return }
+    const points = smoothPoints(denseFromControlPoints(targetEdit.pts), 0.12)
+    setCustomTargets((ct) => {
+      const out = { ...ct, [name]: { name, points, rig: 'custom', source: 'editor' } }
+      safeSetItem('customTargets', JSON.stringify(out))
+      return out
+    })
+    setSelectedTarget(`custom:${name}`)
+    setTargetEdit(null)
+    setStatus(`Target "${name}" saved and selected`)
+  }
+
+  // ── Sandaran / pulih pustaka (semua data setempat kecuali sesi graf) ──
+  const LIBRARY_KEYS = ['favs', 'recents', 'eqPresets', 'customTargets', 'collection', 'hearingProfile', 'savedSims', 'workspaces', 'blindHistory', 'theme', 'accent', 'lang', 'sidebarWidth']
+  const exportLibrary = async () => {
+    if (!window.api) return
+    const data = {}
+    for (const k of LIBRARY_KEYS) { const v = localStorage.getItem(k); if (v !== null) data[k] = v }
+    const text = JSON.stringify({ app: 'iemunity', format: 1, exportedAt: new Date().toISOString(), data }, null, 2)
+    const ok = await window.api.saveText(`iemunity-backup-${new Date().toISOString().slice(0, 10)}.json`, text)
+    if (ok) setStatus(`Backup saved (${Object.keys(data).length} items: favorites, collection, presets, targets, workspaces…)`)
+  }
+  const importLibrary = async () => {
+    if (!window.api) return
+    let raw
+    try { raw = await window.api.loadPreset() } catch (e) { setStatus(`Restore failed: ${e.message}`); return }
+    if (!raw) return
+    try {
+      const b = JSON.parse(raw)
+      if (!b || b.app !== 'iemunity' || b.format !== 1 || typeof b.data !== 'object') throw new Error('This is not an IEMunity backup file')
+      const keys = Object.keys(b.data).filter((k) => LIBRARY_KEYS.includes(k) && typeof b.data[k] === 'string')
+      if (!keys.length) throw new Error('The backup contains no restorable data')
+      // validasi JSON setiap kunci (kecuali nilai teks biasa) SEBELUM menulis apa-apa
+      for (const k of keys) { if (!['theme', 'accent', 'lang', 'sidebarWidth'].includes(k)) JSON.parse(b.data[k]) }
+      if (!window.confirm(`Replace your current favorites, collection, presets, targets and workspaces with the backup from ${(b.exportedAt || '').slice(0, 10) || 'an unknown date'}? The app will reload.`)) return
+      for (const k of keys) localStorage.setItem(k, b.data[k])
+      window.location.reload()
+    } catch (e) {
+      setStatus(`Restore failed: ${e.message}`)
+    }
+  }
+
+  // ── Laporan PNG / PDF ──
+  const makeReport = async (asPdf) => {
+    const svg = document.querySelector('.graph-svg')
+    if (!svg || !curves.some((c) => !c.hidden)) { setStatus('Add at least one visible curve before making a report'); return }
+    setStatus('Building report…')
+    try {
+      const rep = await buildReport({ svg, theme, curves: viewCurves, target, targetName: selectedTarget.replace(/^custom:/, ''), eqFilters, eqPreamp, eqCurveName: eqCurve ? eqCurve.name : '' })
+      if (asPdf) {
+        const ok = await window.api.savePdf(rep.dataUrl, 'iemunity-report.pdf', rep.width > rep.height)
+        if (ok) setStatus('PDF report saved')
+      } else {
+        const a = document.createElement('a')
+        a.download = 'iemunity-report.png'
+        a.href = rep.dataUrl
+        a.click()
+        setStatus('PNG report exported')
+      }
+    } catch (e) {
+      setStatus(`Report failed: ${e.message}`)
+    }
+  }
+
   const exportPng = () => {
     const svg = document.querySelector('.graph-svg')
     if (!svg) return
@@ -1037,6 +1123,7 @@ export default function App() {
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
     // buang max-height/width dari clone — ia hanya untuk paparan skrin, bukan untuk rasterize
     clone.removeAttribute('style')
+    clone.setAttribute('font-family', 'Segoe UI, system-ui, -apple-system, sans-serif') // tanpa ini teks paksi jadi serif dalam PNG
     clone.setAttribute('width', '1300')
     clone.setAttribute('height', '700')
     const bgColor = theme === 'light' ? '#fafbfc' : '#14161a'
@@ -1158,7 +1245,7 @@ export default function App() {
               className={activeTab === id ? 'tab active' : 'tab'}
               onClick={() => setActiveTab(id)}
             >
-              {label}
+              {t(label)}
             </button>
           ))}
         </div>
@@ -1207,16 +1294,20 @@ export default function App() {
           <div className="tools-panel">
             <h3>Universal EQ (squig.link / AutoEq / Wavelet format)</h3>
             <UniversalEqPanel filters={eqFilters} preamp={eqPreamp} onFiltersFromDevice={onFiltersChange} />
-            <h3>Equalizer APO — PC-wide EQ</h3>
+            <h3>{t('Equalizer APO — PC-wide EQ')}</h3>
             <p className="hint">Export config.txt for Equalizer APO (free Windows EQ). All PC audio (Spotify, YouTube, games) follows your EQ — no dongle needed.</p>
+            <ApoApply filters={eqFilters} preamp={eqPreamp} />
             <ApoExport filters={eqFilters} preamp={eqPreamp} />
-            <h3>Export for your player</h3>
+            <h3>{t('Export for your player')}</h3>
             <p className="hint">One click for Poweramp, Wavelet, JamesDSP, Equalizer APO / Peace, squig.link and JSON.</p>
             <ExportProfiles filters={eqFilters} preamp={eqPreamp} curveName={eqCurve ? eqCurve.name : 'EQ'} />
-            <h3>Find Similar IEMs</h3>
+            <h3>{t('Find Similar IEMs')}</h3>
             <p className="hint">Scan database for IEMs with closest FR shape to the selected curve.</p>
             <FindSimilar curve={eqCurve || curves.filter((c) => !c.hidden)[0]} models={models} onLoad={addModel} />
-            <h3>Blind A/B Test</h3>
+            <h3>{t('Rank the database by target')}</h3>
+            <p className="hint">Scores sampled models against the selected target and lists the closest matches.</p>
+            <RankByTarget models={models} target={target} targetName={selectedTarget.replace(/^custom:/, '')} onLoad={addModel} />
+            <h3>{t('Blind A/B Test')}</h3>
             <BlindTest
               curves={curves.filter((c) => !c.hidden)}
               blind={blind}
@@ -1273,7 +1364,7 @@ export default function App() {
         </div>
         <div role="tabpanel" id="panel-extra" aria-labelledby="tab-extra" className={activeTab === 'extra' ? 'tabpanel' : 'tabpanel hidden'}>
           <div className="section">
-            <h2>Appearance</h2>
+            <h2>{t('Appearance')}</h2>
             <div className="row">
               <select value={theme} onChange={(e) => setTheme(e.target.value)} aria-label="Theme">
                 <option value="dark">🌙 Dark</option>
@@ -1287,24 +1378,28 @@ export default function App() {
                 <option value="pink">Pink</option>
               </select>
             </div>
-            <h2>Import</h2>
+            <h2>{t('Language')}</h2>
+            <select value={lang} onChange={(e) => setLang(e.target.value)} aria-label="Language">
+              {LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+            <h2>{t('Import')}</h2>
             <button onClick={handleImportFile}>Import file (CSV/JSON)…</button>
             <div className="row">
               <input type="text" placeholder="URL to CSV/JSON or squig.link share" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleImportUrl() }} aria-label="Import URL" />
               <button onClick={handleImportUrl}>Fetch</button>
             </div>
             <p className="hint">CSV: "freq,db" per line. Multi-column & JSON supported. Or paste a squig.link share link (…squig.link/?share=…) to load a friend's whole graph.</p>
-            <h2>Share / Preset</h2>
+            <h2>{t('Share / Preset')}</h2>
             <div className="row">
               <button onClick={shareState}>Save state…</button>
               <button onClick={loadShareState}>Load state…</button>
             </div>
-            <h2>EQ applies to</h2>
+            <h2>{t('EQ applies to')}</h2>
             <select value={eqForCurve} onChange={(e) => switchEqTarget(e.target.value)} aria-label="EQ applies to">
               <option value="">— none —</option>
               {curves.map((c) => <option key={c.id || c.name} value={c.name}>{c.name}</option>)}
             </select>
-            <h2>Share & Export</h2>
+            <h2>{t('Share & Export')}</h2>
             <div className="row">
               <button onClick={shareLink}>🔗 Share link/file</button>
               <button onClick={importShareLink}>Import share</button>
@@ -1312,7 +1407,7 @@ export default function App() {
             <div className="row">
               <button onClick={exportCsv}>Export CSV</button>
             </div>
-            <h2>Custom Target</h2>
+            <h2>{t('Custom Target')}</h2>
             <div className="row">
               <button onClick={saveCurveAsTarget}>＋ Target from first curve</button>
             </div>
@@ -1329,7 +1424,23 @@ export default function App() {
               </ul>
             )}
             <p className="hint">Custom targets appear in the Target & AutoEQ dropdowns instantly.</p>
-            <h2>My Collection</h2>
+            {targetEdit ? (
+              <div className="target-editor">
+                <label className="field-label">Target name
+                  <input type="text" value={targetEdit.name} onChange={(e) => setTargetEdit({ ...targetEdit, name: e.target.value })} aria-label="Target name" />
+                </label>
+                <p className="hint">Drag the squares on the graph up/down, or focus one and press ↑ ↓ (Shift = 2 dB). The dashed line is the result.</p>
+                <div className="row">
+                  <button className="primary" onClick={saveTargetEdit}>Save target</button>
+                  <button onClick={() => setTargetEdit(null)}>Cancel</button>
+                  <button onClick={() => setTargetEdit({ ...targetEdit, pts: targetEdit.pts.map(([f]) => [f, 0]) })}>Flatten</button>
+                  <button onClick={() => setTargetEdit({ ...targetEdit, pts: targetEdit.origin.map((p) => [...p]) })}>Reset</button>
+                </div>
+              </div>
+            ) : (
+              <div className="row"><button onClick={startTargetEdit}>✏ Edit target on graph…</button></div>
+            )}
+            <h2>{t('My Collection')}</h2>
             <Collection
               collection={collection}
               curves={curves}
@@ -1338,7 +1449,7 @@ export default function App() {
               onUpdate={updateCollectionItem}
               onAddFromGraph={(name) => { const c = curves.find((x) => x.name === name); if (c) toggleCollection(c) }}
             />
-            <h2>Workspaces</h2>
+            <h2>{t('Workspaces')}</h2>
             <div className="row">
               <button onClick={saveWorkspace}>💾 Save workspace</button>
             </div>
@@ -1354,7 +1465,19 @@ export default function App() {
                 ))}
               </ul>
             )}
-            <h2>App Update</h2>
+            <h2>{t('Report')}</h2>
+            <div className="row">
+              <button onClick={() => makeReport(false)}>🖼 PNG report</button>
+              <button onClick={() => makeReport(true)}>📄 PDF report</button>
+            </div>
+            <p className="hint">One page: graph, band levels, fit scores and your EQ — handy for forum posts.</p>
+            <h2>{t('Backup')}</h2>
+            <div className="row">
+              <button onClick={exportLibrary}>⬇ Back up library…</button>
+              <button onClick={importLibrary}>⬆ Restore…</button>
+            </div>
+            <p className="hint">Favorites, collection, presets, targets, workspaces and settings in one file.</p>
+            <h2>{t('App Update')}</h2>
             <div className="row">
               <button disabled={checking} onClick={checkUpdate}>{checking ? 'Checking…' : '🔄 Check for updates'}</button>
               {updateInfo?.available && <button className="primary" onClick={downloadUpdate}>⬇ Download v{updateInfo.latest}</button>}
@@ -1366,7 +1489,7 @@ export default function App() {
                 {updateInfo.notes && <p className="hint">{updateInfo.notes}</p>}
               </div>
             )}
-            <h2>Database cache</h2>
+            <h2>{t('Database cache')}</h2>
             {cacheInfo && (
               <p className="hint">
                 {cacheInfo.books} phone books · {cacheInfo.measurements} measurements · {cacheInfo.mb} MB
@@ -1379,7 +1502,7 @@ export default function App() {
               <button onClick={clearMeasurementCache}>Clear measurement cache</button>
             </div>
             <p className="hint">Refresh re-fetches crinacle + squig.link phone books (new IEM/models). Measurement cache only re-downloads when a model is opened again.</p>
-            <h2>Favorites & Recents</h2>
+            <h2>{t('Favorites & Recents')}</h2>
             {favorites.length > 0 && (
               <>
                 <p className="mini-label">★ Favorites</p>
@@ -1411,7 +1534,7 @@ export default function App() {
               </>
             )}
             {favorites.length === 0 && recents.length === 0 && <p className="hint">Add IEMs from the database — they appear here.</p>}
-            <h2>EQ Presets</h2>
+            <h2>{t('EQ Presets')}</h2>
             <div className="row">
               <button onClick={saveEqPreset}>💾 Save preset</button>
             </div>
@@ -1447,54 +1570,59 @@ export default function App() {
         <div className="toolbar" role="toolbar" aria-label="Graph controls">
           <div className="tb-group">
             <label className="tb-field">
-              <span className="tb-label">Target</span>
+              <span className="tb-label">{t('Target')}</span>
               <select value={selectedTarget} onChange={(e) => setSelectedTarget(e.target.value)}>
-                <option value="">None</option>
+                <option value="">{t('None')}</option>
                 {Object.values(targets).map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
                 {Object.values(customTargets).map((t) => <option key={`c_${t.name}`} value={`custom:${t.name}`}>🎯 {t.name}</option>)}
               </select>
             </label>
             <label className="tb-field">
-              <span className="tb-label">Smoothing {smoothing === 0 ? 'off' : `${smoothing.toFixed(2)} oct`}</span>
-              <input type="range" min="0" max="0.67" step="0.01" value={smoothing} onChange={(e) => setSmoothing(parseFloat(e.target.value))} />
+              <span className="tb-label">{t('Smoothing')} {smoothing === 0 ? t('off') : `${smoothing.toFixed(2)} oct`}</span>
+              <input type="range" min="0" max="0.67" step="0.01" value={smoothing} onChange={(e) => setSmoothing(parseFloat(e.target.value))} aria-label="Smoothing amount" />
             </label>
+            <div className="seg seg-sm" role="group" aria-label="Smoothing presets">
+              {[[0, t('Off')], [0.08, '1/12'], [0.17, '1/6'], [0.33, '1/3']].map(([v, label]) => (
+                <button key={label} className={Math.abs(smoothing - v) < 0.005 ? 'on' : ''} aria-pressed={Math.abs(smoothing - v) < 0.005} onClick={() => setSmoothing(v)} title={v ? `${label} octave smoothing` : 'No smoothing'}>{label}</button>
+              ))}
+            </div>
           </div>
 
           <div className="tb-group">
-            <label className="chk"><input type="checkbox" checked={normalize} onChange={(e) => setNormalize(e.target.checked)} /> Normalize</label>
+            <label className="chk"><input type="checkbox" checked={normalize} onChange={(e) => setNormalize(e.target.checked)} /> {t('Normalize')}</label>
             <label className="tb-inline" title="Frequency to align curves at">
-              at <input type="number" step="100" min="20" max="20000" value={normFreq} disabled={!normalize} onChange={(e) => setNormFreq(+e.target.value)} aria-label="Normalize frequency (Hz)" /> Hz
+              {t('at')} <input type="number" step="100" min="20" max="20000" value={normFreq} disabled={!normalize} onChange={(e) => setNormFreq(+e.target.value)} aria-label="Normalize frequency (Hz)" /> Hz
             </label>
             <label className="tb-inline" title="Level every curve is aligned to at that frequency">
-              to <input type="number" step="1" value={normDb} disabled={!normalize} onChange={(e) => setNormDb(+e.target.value)} aria-label="Normalize level (dB)" /> dB
+              {t('to')} <input type="number" step="1" value={normDb} disabled={!normalize} onChange={(e) => setNormDb(+e.target.value)} aria-label="Normalize level (dB)" /> dB
             </label>
           </div>
 
           <div className="tb-group tb-chips" role="group" aria-label="Overlays">
-            <label className="chip"><input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} /> Labels</label>
-            <label className="chip"><input type="checkbox" checked={inspector} onChange={(e) => setInspector(e.target.checked)} /> Inspector</label>
-            <label className="chip"><input type="checkbox" checked={showBands} onChange={(e) => setShowBands(e.target.checked)} /> Bands</label>
-            <label className="chip" title="±3→5 dB band around the target (needs a target)"><input type="checkbox" checked={showBounds} onChange={(e) => setShowBounds(e.target.checked)} /> Pref bounds</label>
-            <label className="chip" title="±2 dB typical unit-to-unit variance"><input type="checkbox" checked={unitVariance} onChange={(e) => setUnitVariance(e.target.checked)} /> Unit variance</label>
-            <label className="chip" title="Difference between the first two visible curves"><input type="checkbox" checked={diffOn} onChange={(e) => setDiffOn(e.target.checked)} /> A−B diff</label>
+            <label className="chip"><input type="checkbox" checked={showLabels} onChange={(e) => setShowLabels(e.target.checked)} /> {t('Labels')}</label>
+            <label className="chip"><input type="checkbox" checked={inspector} onChange={(e) => setInspector(e.target.checked)} /> {t('Inspector')}</label>
+            <label className="chip"><input type="checkbox" checked={showBands} onChange={(e) => setShowBands(e.target.checked)} /> {t('Bands')}</label>
+            <label className="chip" title="±3→5 dB band around the target (needs a target)"><input type="checkbox" checked={showBounds} onChange={(e) => setShowBounds(e.target.checked)} /> {t('Pref bounds')}</label>
+            <label className="chip" title="±2 dB typical unit-to-unit variance"><input type="checkbox" checked={unitVariance} onChange={(e) => setUnitVariance(e.target.checked)} /> {t('Unit variance')}</label>
+            <label className="chip" title="Difference between the first two visible curves"><input type="checkbox" checked={diffOn} onChange={(e) => setDiffOn(e.target.checked)} /> {t('A−B diff')}</label>
           </div>
 
           <div className="tb-group" role="group" aria-label="View range">
             <div className="seg">
-              <button onClick={() => zoomPreset([20, 20000])} className={xDomain[0] <= 20 && xDomain[1] >= 20000 ? 'on' : ''}>Full</button>
+              <button onClick={() => zoomPreset([20, 20000])} className={xDomain[0] <= 20 && xDomain[1] >= 20000 ? 'on' : ''}>{t('Full')}</button>
               <button onClick={() => zoomPreset([20, 300])}>Bass</button>
-              <button onClick={() => zoomPreset([200, 3000])}>Mids</button>
+              <button onClick={() => zoomPreset([200, 3000])}>{t('Mids')}</button>
               <button onClick={() => zoomPreset([2000, 20000])}>Treble</button>
             </div>
             <button onClick={cycleYScale} title="Cycle vertical range">Y ±{Math.round((yDomain[1] - yDomain[0]) / 2)} dB</button>
-            <button onClick={() => { setXDomain([20, 20000]); setYDomain([-15, 15]) }} title="Reset zoom and pan">Reset view</button>
+            <button onClick={() => { setXDomain([20, 20000]); setYDomain([-15, 15]) }} title="Reset zoom and pan">{t('Reset view')}</button>
           </div>
 
           <div className="tb-group tb-right">
-            <button onClick={recolor} title="Shuffle curve colours">🎨 Recolor</button>
+            <button onClick={recolor} title="Shuffle curve colours">🎨 {t('Recolor')}</button>
             <button onClick={exportPng} title="Export graph as PNG (S)">📷 PNG</button>
             <button onClick={() => setShowHelp(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
-            <button onClick={() => { autoCollapsed.current = false; setSidebarCollapsed(!sidebarCollapsed) }} title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}>{sidebarCollapsed ? '☰ Sidebar' : '✕ Sidebar'}</button>
+            <button onClick={() => { autoCollapsed.current = false; setSidebarCollapsed(!sidebarCollapsed) }} title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}>{sidebarCollapsed ? `☰ ${t('Sidebar')}` : `✕ ${t('Sidebar')}`}</button>
           </div>
         </div>
 
@@ -1513,11 +1641,11 @@ export default function App() {
         {curves.length === 0 && (
           <div className="empty-state">
             <div className="empty-card">
-              <h2>Compare frequency responses</h2>
-              <p>Add an IEM or headphone from the database, or drop a CSV / JSON measurement anywhere on this window.</p>
+              <h2>{t('Compare frequency responses')}</h2>
+              <p>{t('Add an IEM or headphone from the database, or drop a CSV / JSON measurement anywhere on this window.')}</p>
               <div className="row" style={{ justifyContent: 'center' }}>
-                <button className="primary" onClick={() => { setSidebarCollapsed(false); setActiveTab('db') }}>Browse database</button>
-                <button onClick={handleImportFile}>Import file…</button>
+                <button className="primary" onClick={() => { setSidebarCollapsed(false); setActiveTab('db') }}>{t('Browse database')}</button>
+                <button onClick={handleImportFile}>{t('Import file…')}</button>
               </div>
               <p className="hint">{dbLoading ? 'Loading database…' : `${models.length.toLocaleString()} models available`} · press <kbd>?</kbd> for shortcuts</p>
             </div>
@@ -1545,6 +1673,8 @@ export default function App() {
           onEqFilterChange={onEqFilterGraphChange}
           unitVariance={unitVariance}
           onContextAction={handleGraphContext}
+          editPoints={targetEdit ? targetEdit.pts : null}
+          onEditPointChange={editTargetPoint}
         />
         </div>
         <UnitVarianceNote enabled={unitVariance} />
@@ -1578,7 +1708,7 @@ export default function App() {
 
         <table className="manage">
           <thead>
-            <tr><th scope="col"><span className="sr-only">Colour</span></th><th scope="col">Name</th><th scope="col">Rig</th><th scope="col">Channel</th><th scope="col">Line</th><th scope="col">Weight</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+            <tr><th scope="col"><span className="sr-only">{t('Colour')}</span></th><th scope="col">{t('Name')}</th><th scope="col">Rig</th><th scope="col">{t('Channel')}</th><th scope="col">{t('Line')}</th><th scope="col">{t('Weight')}</th><th scope="col"><span className="sr-only">{t('Actions')}</span></th></tr>
           </thead>
           <tbody>
             {curves.map((c) => (
@@ -1629,16 +1759,16 @@ export default function App() {
       {showHelp && (
         <div className="modal-overlay" onClick={() => setShowHelp(false)}>
           <div className="modal-box help-box" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
-            <p className="modal-title">Keyboard shortcuts</p>
+            <p className="modal-title">{t('Keyboard shortcuts')}</p>
             <dl className="shortcut-list">
               {SHORTCUTS.map(([keys, what]) => (
                 <React.Fragment key={keys}>
                   <dt><kbd>{keys}</kbd></dt>
-                  <dd>{what}</dd>
+                  <dd>{t(what)}</dd>
                 </React.Fragment>
               ))}
             </dl>
-            <div className="modal-actions"><button className="primary" onClick={() => setShowHelp(false)} autoFocus>Close</button></div>
+            <div className="modal-actions"><button className="primary" onClick={() => setShowHelp(false)} autoFocus>{t('Close')}</button></div>
           </div>
         </div>
       )}

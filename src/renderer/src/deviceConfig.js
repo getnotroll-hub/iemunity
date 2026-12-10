@@ -21,8 +21,7 @@ export const PEQ_CONSTRAINTS = {
   walkplayPeq6Band10dBFullShelves: { minGain: -10, maxGain: 10, maxFilters: 6, supportsLS: true, supportsHS: true },
   walkplayPeq10Band10dBPkOnly: { minGain: -10, maxGain: 10, maxFilters: 10 },
   peq10Band10dBFullShelves: { minGain: -10, maxGain: 10, maxFilters: 10, supportsLS: true, supportsHS: true },
-  peq8Band10dBFullShelves: { minGain: -10, maxGain: 10, maxFilters: 8, supportsLS: true, supportsHS: true },
-  peq8Band12dBFullShelves: { minGain: -12, maxGain: 12, maxFilters: 8, supportsLS: true, supportsHS: true }
+  peq8Band10dBFullShelves: { minGain: -10, maxGain: 10, maxFilters: 8, supportsLS: true, supportsHS: true }
 }
 
 export function resolveConstraints(modelConfig) {

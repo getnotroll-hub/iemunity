@@ -33,10 +33,35 @@ export function biquadCoeffs(type, freq, gainDb, q, fs = 48000) {
     a0 = A + 1 - (A - 1) * cw + sq
     a1 = 2 * (A - 1 - (A + 1) * cw)
     a2 = A + 1 - (A - 1) * cw - sq
+  } else if (type === 'LP') {
+    // RBJ low-pass (Q-based) — gain diabaikan
+    b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2
+    a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha
+  } else if (type === 'HP') {
+    b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = (1 + cw) / 2
+    a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha
+  } else if (type === 'NO') {
+    b0 = 1; b1 = -2 * cw; b2 = 1
+    a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha
   } else {
     b0 = 1; b1 = 0; b2 = 0; a0 = 1; a1 = 0; a2 = 0
   }
   return [b0 / a0, b1 / a0, b2 / a0, 1, a1 / a0, a2 / a0]
+}
+
+// Jenis filter yang diketahui (LP/HP/NO tiada kawalan gain)
+export const FILTER_TYPES = ['PK', 'LSQ', 'HSQ', 'LP', 'HP', 'NO']
+export const GAINLESS_TYPES = ['LP', 'HP', 'NO']
+
+// Koefisien cascade [b0,b1,b2,a1,a2] bagi filter yang aktif, pada kadar sampel tertentu — untuk AudioWorklet
+export function eqCascadeCoeffs(filters, fs = 48000) {
+  const out = []
+  for (const f of filters) {
+    if (f.enabled === false) continue
+    const [b0, b1, b2, , a1, a2] = biquadCoeffs(f.type, f.freq, f.gain, f.q, fs)
+    out.push([b0, b1, b2, a1, a2])
+  }
+  return out
 }
 
 export function biquadDb(coeffs, freq, fs = 48000) {
@@ -84,6 +109,48 @@ function interp(points, f) {
   const t = (Math.log(f) - Math.log(f0)) / (Math.log(f1) - Math.log(f0))
   return v0 + t * (v1 - v0)
 }
+export { interp as interpolate }
+
+// ── Skor keutamaan Harman — model OVER-EAR sahaja ──
+// Olive, Welti & McMullin (2013), AES 135, persamaan 4:  PPR = 114.49 − 12.62·SD − 15.52·|cerun|
+// SD = sisihan piawai populasi ralat (target − ukuran) dan cerun = regresi OLS ralat lawan log2(f) (dB/oktaf),
+// kedua-duanya pada 50 Hz–10 kHz atas grid log 12 titik/oktaf. Kedua-duanya tak berubah dengan anjakan malar,
+// jadi frekuensi normalisasi tak mempengaruhi keputusan. Model in-ear (Olive 2017) menggunakan pemalar lain
+// dan TIDAK dilaksanakan di sini — jangan guna untuk IEM.
+export function harmanPprOverEar(points, targetPoints) {
+  if (!points || !targetPoints || points.length < 2 || targetPoints.length < 2) return null
+  const errs = []
+  const xs = []
+  const fMin = 50
+  const fMax = 10000
+  const n = Math.round(Math.log2(fMax / fMin) * 12) + 1
+  for (let i = 0; i < n; i++) {
+    const f = fMin * Math.pow(2, i / 12)
+    if (f > fMax * 1.0001) break
+    errs.push(interp(targetPoints, f) - interp(points, f))
+    xs.push(Math.log2(f))
+  }
+  const m = errs.length
+  if (m < 3) return null
+  const mean = errs.reduce((a, b) => a + b, 0) / m
+  const sd = Math.sqrt(errs.reduce((a, b) => a + (b - mean) * (b - mean), 0) / m)
+  const mx = xs.reduce((a, b) => a + b, 0) / m
+  let cov = 0
+  let vx = 0
+  for (let i = 0; i < m; i++) { cov += (xs[i] - mx) * (errs[i] - mean); vx += (xs[i] - mx) * (xs[i] - mx) }
+  const slope = vx > 1e-10 ? cov / vx : 0
+  return { score: 114.49 - 12.62 * sd - 15.52 * Math.abs(slope), sd, slope }
+}
+
+// p-value dua-hala binomial (H0: p = 0.5) — ujian blind
+export function binomialTwoSided(k, n) {
+  const logC = (nn, i) => { let s = 0; for (let j = 1; j <= i; j++) s += Math.log((nn - i + j) / j); return s }
+  const P = (i) => Math.exp(logC(n, i) - n * Math.LN2)
+  const pk = P(k)
+  let p = 0
+  for (let i = 0; i <= n; i++) if (P(i) <= pk + 1e-12) p += P(i)
+  return Math.min(1, p)
+}
 
 // AutoEQ: greedily optimize peak filters to minimize error vs target
 // opts.hearingProfile: { freqHz: level } — level 0=normal, 1=mild(+10dB), 2=moderate, 3=severe, 4=not audible
@@ -110,7 +177,10 @@ export function autoEQ(measurement, target, opts = {}) {
     freqMax = 10000,
     gainMax = 12,
     fs = 48000,
-    hearingProfile = null
+    hearingProfile = null,
+    // Had device: peranti PK-sahaja tak boleh menerima shelf. Dulu AutoEQ menjana shelf dan hanya memberi amaran selepas itu.
+    allowLS = true,
+    allowHS = true
   } = opts
   const normF = opts.normFreq || 1000
   const offset = interp(measurement, normF) - interp(target, normF)
@@ -119,7 +189,7 @@ export function autoEQ(measurement, target, opts = {}) {
   // Q grid dikawal: max 5 untuk treble (Q=8 terlalu tajam/harsh), mids boleh sampai 6
   const FREES = [0.65, 0.78, 0.9, 1, 1.12, 1.28, 1.45]
   const GAINS = [1, 0.85, 0.7, 0.55]
-  const TYPES = ['PK', 'LSQ', 'HSQ']
+  const TYPES = ['PK', ...(allowLS ? ['LSQ'] : []), ...(allowHS ? ['HSQ'] : [])]
   const qGridFor = (freq) => {
     // treble tinggi (>4kHz): hadkan Q 4 — elak filter sempit yang harsh
     if (freq > 4000) return [0.6, 1, 1.8, 3, 4]
@@ -205,7 +275,7 @@ export function eqPeakBoostDb(filters) {
 }
 
 export function calcPreamp(filters) {
-  return -Math.ceil(eqPeakBoostDb(filters) * 10) / 10
+  return -Math.ceil(eqPeakBoostDb(filters) * 10) / 10 || 0 // `|| 0` menukar -0 kepada 0 (muncul sebagai "-0" dalam JSON/perbandingan)
 }
 
 // Purata anjakan aras (dB) EQ + pre-amp merentasi 100Hz–8kHz (grid log = berat bersamaan dengan pink noise/muzik).
@@ -222,14 +292,17 @@ export function eqMeanDb(filters, preamp = 0) {
 }
 
 // Nama jenis filter AutoEq/Poweramp/Neutron: LSC/HSC (bukan LSQ/HSQ)
-const AUTOEQ_TYPE = { PK: 'PK', LSQ: 'LSC', HSQ: 'HSC' }
+const AUTOEQ_TYPE = { PK: 'PK', LSQ: 'LSC', HSQ: 'HSC', LP: 'LPQ', HP: 'HPQ', NO: 'NO' }
+// Nama untuk eksport teks generik (squig.link) — LP/HP/NO tak boleh ditulis sebagai "LP" kosong
+const TEXT_TYPE = { LP: 'LPQ', HP: 'HPQ' }
 export function eqToAutoEqParametric(filters, preamp) {
   let out = `Preamp: ${(preamp || 0).toFixed(1)} dB\n`
   let n = 0
   for (const f of filters) {
     if (f.enabled === false) continue
     n++
-    out += `Filter ${n}: ON ${AUTOEQ_TYPE[f.type] || 'PK'} Fc ${(+f.freq).toFixed(0)} Hz Gain ${(+f.gain).toFixed(1)} dB Q ${(+f.q).toFixed(2)}\n`
+    const gainPart = ['LP', 'HP', 'NO'].includes(f.type) ? '' : ` Gain ${(+f.gain).toFixed(1)} dB`
+    out += `Filter ${n}: ON ${AUTOEQ_TYPE[f.type] || 'PK'} Fc ${(+f.freq).toFixed(0)} Hz${gainPart} Q ${(+f.q).toFixed(2)}\n`
   }
   return out
 }
@@ -260,8 +333,35 @@ export function eqToText(filters, preamp) {
   let out = `Preamp: ${preamp.toFixed(1)} dB\n`
   filters.forEach((f, i) => {
     if (f.enabled === false) return
-    out += `Filter ${i + 1}: ON ${f.type} Fc ${f.freq.toFixed(1)} Hz Gain ${f.gain.toFixed(1)} dB Q ${f.q.toFixed(2)}\n`
+    const gainPart = ['LP', 'HP', 'NO'].includes(f.type) ? '' : ` Gain ${f.gain.toFixed(1)} dB`
+    out += `Filter ${i + 1}: ON ${TEXT_TYPE[f.type] || f.type} Fc ${f.freq.toFixed(1)} Hz${gainPart} Q ${f.q.toFixed(2)}\n`
   })
+  return out
+}
+
+// Format squig.link / AutoEq generik (nama LSQ/HSQ)
+export function eqToSquigParametric(filters, preamp) {
+  let out = `Preamp: ${(preamp || 0).toFixed(1)} dB\n`
+  let n = 0
+  for (const f of filters) {
+    if (f.enabled === false) continue
+    n++
+    const gainPart = ['LP', 'HP', 'NO'].includes(f.type) ? '' : ` Gain ${(+f.gain).toFixed(1)} dB`
+    out += `Filter ${n}: ON ${TEXT_TYPE[f.type] || f.type} Fc ${(+f.freq).toFixed(1)} Hz${gainPart} Q ${(+f.q).toFixed(2)}\n`
+  }
+  return out
+}
+
+// Equalizer APO / Peace: PK, LSC, HSC, LPQ, HPQ, NO (nama LSQ/HSQ tidak dikenali APO)
+export function eqToEqualizerApo(filters, preamp) {
+  let out = `Preamp: ${(preamp || 0).toFixed(1)} dB\n`
+  let n = 0
+  for (const f of filters) {
+    if (f.enabled === false) continue
+    n++
+    const gainPart = ['LP', 'HP', 'NO'].includes(f.type) ? '' : ` Gain ${(+f.gain).toFixed(1)} dB`
+    out += `Filter ${n}: ON ${AUTOEQ_TYPE[f.type] || 'PK'} Fc ${(+f.freq).toFixed(1)} Hz${gainPart} Q ${(+f.q).toFixed(2)}\n`
+  }
   return out
 }
 
@@ -276,18 +376,22 @@ export function parseEqText(text) {
     const fc = line.match(/Fc\s+([\d.]+)\s*Hz/i)
     const g = line.match(/Gain\s+(-?[\d.]+)\s*dB/i)
     const q = line.match(/Q\s+([\d.]+)/i)
-    const typeM = line.match(/\b(PK|LSQ|HSQ|LSC|HSC|LS|HS|LPQ|HPQ)\b/i)
+    const typeM = line.match(/\b(PK|LSQ|HSQ|LSC|HSC|LS|HS|LPQ|HPQ|LP|HP|NO)\b/i)
     const on = /\bON\b/i.test(line)
     const off = /\bOFF\b/i.test(line)
-    if (fc && g && typeM) {
+    // LP/HP/NO tiada baris Gain dalam format APO — dulu baris sebegini dibuang senyap
+    const gainless = typeM && ['LPQ', 'HPQ', 'LP', 'HP', 'NO'].includes(typeM[1].toUpperCase())
+    if (fc && (g || gainless) && typeM) {
       let type = typeM[1].toUpperCase()
       // normalize APO names → internal names
       if (type === 'LSC' || type === 'LS') type = 'LSQ'
       if (type === 'HSC' || type === 'HS') type = 'HSQ'
+      if (type === 'LPQ') type = 'LP'
+      if (type === 'HPQ') type = 'HP'
       filters.push({
         type,
         freq: parseFloat(fc[1]),
-        gain: parseFloat(g[1]),
+        gain: g ? parseFloat(g[1]) : 0,
         q: q ? parseFloat(q[1]) : 1.41,
         enabled: !off && on
       })
@@ -393,4 +497,30 @@ export function makePinkNoiseBuffer(ctx, seconds = 2) {
     b6 = white * 0.115926
   }
   return buf
+}
+
+// ── Kelas rig (dikongsi: ranking, skor, laporan) ──
+// '711' | '5128' | 'over-ear' — sama logik dengan EqPanel (nama rig/target).
+export function rigClassOfRig(rig) {
+  const r = rig || ''
+  if (/4620|5128/i.test(r)) return '5128'
+  if (/GRAS|HMS|over-ear|Headphone|Rtings|Innerfidelity|EARS/i.test(r)) return 'over-ear'
+  return '711'
+}
+export function rigClassOfTarget(name) {
+  const t = name || ''
+  if (/5128|LMG|JM-1/i.test(t)) return '5128'
+  if (/oratory|Innerfidelity|Rtings|HMS|GRAS|over-ear/i.test(t)) return 'over-ear'
+  return '711'
+}
+
+// Titik kawalan editor target (16 titik) → lengkung padat; pelicinan dibuat oleh pemanggil
+export const TARGET_CTRL_FREQS = [20, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000, 20000]
+export function denseFromControlPoints(pts, n = 160) {
+  const dense = []
+  for (let i = 0; i <= n; i++) {
+    const f = 20 * Math.pow(1000, i / n)
+    dense.push([Math.round(f * 100) / 100, interp(pts, f)])
+  }
+  return dense
 }
