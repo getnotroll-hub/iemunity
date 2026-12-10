@@ -291,7 +291,9 @@ function parseRewCsv(text) {
   const points = []
   for (const line of text.split(/\r?\n/)) {
     if (line.startsWith('*') || line.startsWith('!') || line.trim() === '') continue
-    const parts = line.split(',')
+    // Crinacle menukar data 711 kepada format dipisah TAB ("Frequency\tdB\tUnweighted") — pemisah koma sahaja
+    // menyebabkan SEMUA ukuran 711 gagal ("Measurement data not found"). Terima koma/tab/ruang putih.
+    const parts = line.trim().split(/[\s,;]+/)
     const f = parseFloat(parts[0])
     const v = parseFloat(parts[1])
     if (isFinite(f) && isFinite(v)) points.push([f, v])
@@ -668,6 +670,92 @@ ipcMain.handle('import-squig', async (_e, rawUrl) => {
     else failed.push(name)
   }
   return { curves: out, failed, site: u.hostname }
+})
+
+// ── Equalizer APO: tulis terus ke folder config & sertakan dengan "Include:" ──
+// Fail EQ kita sendiri (iemunity.txt) + satu baris Include dalam config.txt. config.txt disandarkan sekali
+// (config.txt.iemunity-backup) sebelum diubah. Sintaks: "Include: <nama fail>" — dokumentasi rasmi Equalizer APO.
+const APO_FILE = 'iemunity.txt'
+const APO_INCLUDE_RE = /^\s*Include:\s*iemunity\.txt\s*$/im
+function findApoDir() {
+  // Penggantian eksplisit untuk ujian/pembangun — supaya ujian automatik TIDAK menulis ke pemasangan APO sebenar.
+  const override = process.env.IEMUNITY_APO_DIR
+  if (override) return fs.existsSync(join(override, 'config.txt')) ? override : null
+  const roots = [process.env['ProgramFiles'], process.env['ProgramFiles(x86)'], 'C:\\Program Files'].filter(Boolean)
+  for (const r of roots) {
+    const dir = join(r, 'EqualizerAPO', 'config')
+    if (fs.existsSync(join(dir, 'config.txt'))) return dir
+  }
+  return null
+}
+function apoWriteError(e) {
+  if (e && (e.code === 'EACCES' || e.code === 'EPERM')) {
+    return new Error('Windows denied write access to the Equalizer APO config folder. Run IEMunity as administrator once, or give your user Modify permission on that folder.')
+  }
+  return e
+}
+ipcMain.handle('apo-detect', () => {
+  if (process.platform !== 'win32') return { found: false, reason: 'Equalizer APO is Windows-only' }
+  const dir = findApoDir()
+  if (!dir) return { found: false, reason: 'Equalizer APO was not found in Program Files' }
+  let included = false
+  try { included = APO_INCLUDE_RE.test(fs.readFileSync(join(dir, 'config.txt'), 'utf-8')) } catch (_) {}
+  let active = false
+  try { active = fs.readFileSync(join(dir, APO_FILE), 'utf-8').split(/\r?\n/).some((l) => /^\s*(Preamp|Filter)/i.test(l)) } catch (_) {}
+  return { found: true, dir, included, active }
+})
+ipcMain.handle('apo-apply', (_e, text) => {
+  const dir = findApoDir()
+  if (!dir) throw new Error('Equalizer APO was not found')
+  if (typeof text !== 'string' || !/^\s*(Preamp|Filter)/im.test(text)) throw new Error('Nothing to apply — create some EQ filters first')
+  try {
+    const cfg = join(dir, 'config.txt')
+    const backup = join(dir, 'config.txt.iemunity-backup')
+    const current = fs.readFileSync(cfg, 'utf-8')
+    if (!fs.existsSync(backup)) fs.writeFileSync(backup, current, 'utf-8')
+    fs.writeFileSync(join(dir, APO_FILE), `# Written by IEMunity — edit in the app, not here\n${text}`, 'utf-8')
+    if (!APO_INCLUDE_RE.test(current)) {
+      // Kekalkan bait asal config.txt: hanya TAMBAH baris (dengan EOL fail itu sendiri). Dulu `replace(/\s*$/, '')` membuang
+      // ruang putih hujung baris terakhir pengguna.
+      const eol = current.includes('\r\n') ? '\r\n' : '\n'
+      const sep = current.length === 0 || /\n$/.test(current) ? '' : eol
+      fs.appendFileSync(cfg, `${sep}Include: ${APO_FILE}${eol}`, 'utf-8')
+    }
+    return { ok: true, dir }
+  } catch (e) {
+    throw apoWriteError(e)
+  }
+})
+// "Matikan": kosongkan fail EQ kita tetapi biarkan Include (togol on/off tanpa ubah config.txt lagi)
+ipcMain.handle('apo-disable', () => {
+  const dir = findApoDir()
+  if (!dir) throw new Error('Equalizer APO was not found')
+  try {
+    fs.writeFileSync(join(dir, APO_FILE), '# IEMunity EQ is switched off\n', 'utf-8')
+    return { ok: true, dir }
+  } catch (e) {
+    throw apoWriteError(e)
+  }
+})
+
+// Laporan PDF: imej PNG laporan → halaman PDF (printToPDF melalui tetingkap tersembunyi)
+ipcMain.handle('save-pdf', async (_e, pngDataUrl, defaultName, landscape) => {
+  if (typeof pngDataUrl !== 'string' || !pngDataUrl.startsWith('data:image/png;base64,')) throw new Error('Invalid report image')
+  const pick = await dialog.showSaveDialog({ defaultPath: defaultName || 'report.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }] })
+  if (pick.canceled || !pick.filePath) return false
+  const tmp = join(app.getPath('temp'), `iemunity-report-${Date.now()}.html`)
+  // fail sementara (bukan data: URL) — URL navigasi data: dihadkan ~2 MB oleh Chromium
+  fs.writeFileSync(tmp, `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4 ${landscape ? 'landscape' : 'portrait'};margin:0}html,body{margin:0;height:100%}img{width:100%;height:100%;object-fit:contain;display:block}</style></head><body><img src="${pngDataUrl}"></body></html>`)
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } })
+  try {
+    await win.loadFile(tmp)
+    const pdf = await win.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true })
+    fs.writeFileSync(pick.filePath, pdf)
+    return true
+  } finally {
+    win.destroy()
+    try { fs.rmSync(tmp) } catch (_) {}
+  }
 })
 
 ipcMain.handle('open-audio-file', async () => {

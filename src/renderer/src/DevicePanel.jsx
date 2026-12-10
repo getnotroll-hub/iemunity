@@ -543,6 +543,14 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
     const d = devRef.current
     if (!d) return false
     if (busy) { setStatus('Device is busy — wait for the current operation to finish'); return false } // elak dua push bertindih (butang "Apply to device" di tab EQ tak disabled)
+    // Protokol peranti hanya mengenali PK/LSQ/HSQ. Tanpa semakan ini, filter LP/HP/notch ditulis senyap sebagai PK
+    // (TYPE_TO_NUM[...] ?? 0) — menulis penapis yang salah ke perkakasan.
+    const unsupported = filters.filter((f) => f.enabled !== false && !['PK', 'LSQ', 'HSQ'].includes(f.type))
+    if (unsupported.length) {
+      pushFailedRef.current = true
+      setStatus(`Device supports only PK / LSQ / HSQ filters — disable or remove the ${unsupported.map((f) => f.type).join('/')} filter(s) before pushing`)
+      return false
+    }
     pushFailedRef.current = false
     const fn =
       d.handler === 'fiio' ? pushFiio

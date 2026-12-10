@@ -1,9 +1,63 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
-import { autoEQ, calcPreamp, eqToText, parseEqText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, SOUND_SIGNATURES } from './dsp'
+import { autoEQ, calcPreamp, eqToText, parseEqText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, eqCascadeCoeffs, GAINLESS_TYPES, SOUND_SIGNATURES } from './dsp'
 
 const MAX_LIVE = 16 // biquad pra-bina — tambah/buang filter semasa main tak perlu restart audio
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
-const biquadType = (t) => (t === 'LSQ' ? 'lowshelf' : t === 'HSQ' ? 'highshelf' : 'peaking')
+// Fallback sahaja (BiquadFilterNode): Q shelf diabaikan oleh Web Audio, jadi bunyi shelf tak sepadan dengan graf.
+const biquadType = (t) => ({ LSQ: 'lowshelf', HSQ: 'highshelf', LP: 'lowpass', HP: 'highpass', NO: 'notch' }[t] || 'peaking')
+
+// Enjin EQ utama: AudioWorklet yang menjalankan biquad RBJ yang SAMA dengan dsp.js (koefisien dikira di thread utama
+// pada kadar sampel konteks) — supaya apa yang didengar = lengkung pada graf, termasuk shelf berasaskan Q dan LP/HP/notch.
+const WORKLET_SRC = `
+class IemunityEq extends AudioWorkletProcessor {
+  constructor() {
+    super()
+    this.c = []
+    this.z = []
+    this.port.onmessage = (e) => { this.c = (e.data && e.data.coeffs) || [] }
+  }
+  process(inputs, outputs) {
+    const input = inputs[0]
+    const output = outputs[0]
+    if (!input || !input.length) return true
+    for (let ch = 0; ch < output.length; ch++) {
+      const x = input[Math.min(ch, input.length - 1)]
+      const y = output[ch]
+      if (!this.z[ch]) this.z[ch] = new Float64Array(2 * 64)
+      const z = this.z[ch]
+      for (let i = 0; i < y.length; i++) y[i] = x[i]
+      const n = Math.min(this.c.length, 64)
+      for (let s = 0; s < n; s++) {
+        const k = this.c[s]
+        const b0 = k[0], b1 = k[1], b2 = k[2], a1 = k[3], a2 = k[4]
+        let z1 = z[2 * s], z2 = z[2 * s + 1]
+        for (let i = 0; i < y.length; i++) {
+          const xi = y[i]
+          const o = b0 * xi + z1
+          z1 = b1 * xi - a1 * o + z2
+          z2 = b2 * xi - a2 * o
+          y[i] = o
+        }
+        z[2 * s] = z1
+        z[2 * s + 1] = z2
+      }
+      // seksyen yang dibuang: kosongkan keadaan supaya tiada "ekor" lama bila filter ditambah semula
+      for (let s = n; s < 64; s++) { z[2 * s] = 0; z[2 * s + 1] = 0 }
+    }
+    return true
+  }
+}
+registerProcessor('iemunity-eq', IemunityEq)
+`
+const workletLoads = new WeakMap()
+const ensureWorklet = (ctx) => {
+  if (!ctx.audioWorklet) return Promise.reject(new Error('AudioWorklet unavailable'))
+  if (!workletLoads.has(ctx)) {
+    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'text/javascript' }))
+    workletLoads.set(ctx, ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url)))
+  }
+  return workletLoads.get(ctx)
+}
 const FIELD_LIMITS = { freq: [10, 24000], gain: [-30, 30], q: [0.1, 30] }
 
 // Input nombor yang selamat: teks dipegang setempat supaya menaip "5" (menuju "500") tak di-clamp
@@ -62,6 +116,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
   const [trackPeak, setTrackPeak] = useState(null) // dBFS puncak fail audio (untuk ramalan clipping)
   const [analyzing, setAnalyzing] = useState(false)
   const [levelMatch, setLevelMatch] = useState(true)
+  const [useDeviceLimits, setUseDeviceLimits] = useState(true)
   const [rigComp, setRigComp] = useState(false)
   // A/B mode: null = off, 'A' = EQ bypassed (original), 'B' = EQ active
   const [ab, setAb] = useState(null)
@@ -189,9 +244,18 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
     setStatus('Running AutoEQ…')
     setTimeout(() => {
       try {
-        const nf = autoEQ(meas, targetPointsList, { ...autoOpts, hearingProfile: useHearing ? hearingProfile : null })
+        // AutoEQ sedar-device: hormati had peranti yang disambung SEBELUM menjana (dulu hanya amaran selepas siap)
+        const opts = { ...autoOpts, hearingProfile: useHearing ? hearingProfile : null }
+        if (deviceConstraints && useDeviceLimits) {
+          opts.maxFilters = Math.min(opts.maxFilters, deviceConstraints.maxFilters ?? opts.maxFilters)
+          opts.gainMax = Math.min(opts.gainMax, deviceConstraints.maxGain ?? opts.gainMax)
+          opts.allowLS = !!deviceConstraints.supportsLS
+          opts.allowHS = deviceConstraints.supportsHS !== undefined ? !!deviceConstraints.supportsHS : !!deviceConstraints.supportsLS
+        }
+        const nf = autoEQ(meas, targetPointsList, opts)
         updateFilters(nf)
-        setStatus(nf.length ? `AutoEQ: ${nf.length} filters — ${curveName} → ${targetLabel}` : `AutoEQ: ${curveName} already matches ${targetLabel} (no filters needed)`)
+        const lim = deviceConstraints && useDeviceLimits ? ` (fit to ${deviceConstraints.model || 'device'})` : ''
+        setStatus(nf.length ? `AutoEQ: ${nf.length} filters — ${curveName} → ${targetLabel}${lim}` : `AutoEQ: ${curveName} already matches ${targetLabel} (no filters needed)`)
       } catch (e) {
         setStatus(`AutoEQ failed: ${e.message}`)
       }
@@ -245,6 +309,11 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
     // diselaraskan ke purata aras EQ (100Hz–8kHz) supaya perbandingan adil.
     const bypassGain = lm ? Math.pow(10, eqMeanDb(fl, pa) / 20) : 1
     n.preGain.gain.setTargetAtTime(on ? Math.pow(10, (pa || 0) / 20) : bypassGain, t, 0.015)
+    if (n.worklet) {
+      // bypass sebenar bila EQ off: tiada seksyen → isyarat melalui tanpa diubah
+      n.worklet.port.postMessage({ coeffs: on ? eqCascadeCoeffs(fl, ctx.sampleRate) : [] })
+      return
+    }
     n.bq.forEach((bq, i) => {
       const f = fl[i]
       const active = on && f && f.enabled !== false
@@ -350,18 +419,28 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
       src = bs
     }
 
-    // source → preamp → [16 biquad neutral] → master gain → panner → output
+    // source → preamp → [AudioWorklet EQ  (fallback: 16 BiquadFilterNode)] → master gain → panner → output
     const preGain = ctx.createGain()
     src.connect(preGain)
     const bq = []
     let node = preGain
-    for (let i = 0; i < MAX_LIVE; i++) {
-      const b = ctx.createBiquadFilter()
-      b.type = 'peaking'
-      b.gain.value = 0
-      node.connect(b)
-      node = b
-      bq.push(b)
+    let worklet = null
+    try {
+      await ensureWorklet(ctx)
+      worklet = new AudioWorkletNode(ctx, 'iemunity-eq', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] })
+      node.connect(worklet)
+      node = worklet
+    } catch (e) {
+      console.warn('AudioWorklet EQ unavailable, falling back to BiquadFilterNode:', e && e.message)
+      for (let i = 0; i < MAX_LIVE; i++) {
+        const b = ctx.createBiquadFilter()
+        b.type = 'peaking'
+        b.gain.value = 0
+        node.connect(b)
+        node = b
+        bq.push(b)
+      }
+      setStatus('Using the basic audio engine — shelf filters may sound slightly different from the graph')
     }
     const gain = ctx.createGain()
     gain.gain.value = 0 // fade-in (applyLevels) — elak bunyi "pop" mengejut pada IEM
@@ -370,7 +449,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
     gain.connect(pan)
     pan.connect(ctx.destination)
 
-    const n = { source: src, kind: source === 'tone' || source === 'sweep' ? 'tone' : source, preGain, bq, gain, pan }
+    const n = { source: src, kind: source === 'tone' || source === 'sweep' ? 'tone' : source, preGain, bq, worklet, gain, pan }
     nodesRef.current = n
     src.onended = () => {
       // abaikan onended dari source lama yang sudah diganti
@@ -517,6 +596,13 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
         </label>
       </div>
 
+      {deviceConstraints && (
+        <label className="chk" style={{ marginTop: 6 }} title="AutoEQ stays within the connected device's band count, gain range and filter types">
+          <input type="checkbox" checked={useDeviceLimits} onChange={(e) => setUseDeviceLimits(e.target.checked)} />
+          Fit AutoEQ to {deviceConstraints.model || 'device'}: ≤{deviceConstraints.maxFilters ?? '?'} filters, ±{deviceConstraints.maxGain ?? '?'} dB{deviceConstraints.supportsLS ? '' : ', peaking only'}
+        </label>
+      )}
+
       <div className="filters">
         {filters.length > 0 && (
           <div className="filter-row filter-head" aria-hidden="true">
@@ -535,9 +621,14 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
               <option value="PK">PK</option>
               <option value="LSQ">LSQ</option>
               <option value="HSQ">HSQ</option>
+              <option value="LP" title="Low-pass">LP</option>
+              <option value="HP" title="High-pass">HP</option>
+              <option value="NO" title="Notch">NO</option>
             </select>
             <NumField value={f.freq} onCommit={(v) => editFilter(i, 'freq', v)} limits={FIELD_LIMITS.freq} step="10" label={`Filter ${i + 1} frequency (Hz)`} />
-            <NumField value={f.gain} onCommit={(v) => editFilter(i, 'gain', v)} limits={FIELD_LIMITS.gain} step="0.5" label={`Filter ${i + 1} gain (dB)`} />
+            {GAINLESS_TYPES.includes(f.type)
+              ? <span className="gain-na" title="Low-pass, high-pass and notch filters have no gain setting">—</span>
+              : <NumField value={f.gain} onCommit={(v) => editFilter(i, 'gain', v)} limits={FIELD_LIMITS.gain} step="0.5" label={`Filter ${i + 1} gain (dB)`} />}
             <NumField value={f.q} onCommit={(v) => editFilter(i, 'q', v)} limits={FIELD_LIMITS.q} step="0.1" label={`Filter ${i + 1} Q`} />
             <button className="rm" onClick={() => removeFilter(i)} aria-label={`Remove filter ${i + 1}`} title="Remove filter">×</button>
           </div>

@@ -1,4 +1,5 @@
 import React from 'react'
+import { harmanPprOverEar, rigClassOfRig } from './dsp'
 
 // RMS deviation dari target + score 0-100 (macam squig.link style)
 export function calcPreferenceScore(points, targetPoints) {
@@ -58,17 +59,24 @@ export function ScorePanel({ curves, targets, selectedTarget }) {
   if (!target || !curves.length) return null
   return (
     <div className="scorepanel">
-      <h3>Preference vs {selectedTarget}</h3>
+      <h3 title="Fit score: 100 minus 8 per dB of RMS error between 40 Hz and 10 kHz after aligning at 500 Hz. It is a quick match indicator, not the Harman preference rating.">Fit vs {selectedTarget}</h3>
       {curves.map((c) => {
         const r = calcPreferenceScore(c.points, target.points)
         if (!r) return null
         const tone = r.score >= 85 ? 'good' : r.score >= 70 ? 'mid' : 'low'
+        // model PPR hanya sah untuk over-ear — IEM tak diberi angka itu (pemalar model in-ear tak dilaksanakan)
+        const ppr = rigClassOfRig(c.rig) === 'over-ear' ? harmanPprOverEar(c.points, target.points) : null
         return (
           <div className="score-row" key={c.id || c.name}>
             <span className="swatch" style={{ background: c.color }} />
             <span className="cname" title={c.name}>{c.name}</span>
             <span className={`score ${tone}`} aria-label={`Score ${r.score} out of 100`}>{r.score}</span>
             <span className="rms" title={`RMS deviation, worst ±${r.worst.d.toFixed(1)}dB @ ${Math.round(r.worst.f)}Hz`}>±{r.rms} dB</span>
+            {ppr && (
+              <span className="ppr" title={`Harman predicted preference rating (Olive 2013, over-ear model). SD ${ppr.sd.toFixed(2)} dB, slope ${ppr.slope.toFixed(2)} dB/oct. Meaningful against a Harman over-ear target only.`}>
+                PPR {Math.round(ppr.score)}
+              </span>
+            )}
           </div>
         )
       })}

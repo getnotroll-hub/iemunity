@@ -1,0 +1,51 @@
+name: Release
+
+# Tolak tag `v*` (cth. `git tag v1.3.0 && git push origin v1.3.0`) → bina installer + zip portable + latest.yml
+# dan terbitkan GitHub Release. Nama fail installer `IEMunity-Setup-<versi>.exe` ditetapkan dalam package.json
+# (build.nsis.artifactName) supaya sepadan dengan `latest.yml` yang dibaca electron-updater.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npx electron-vite build
+      - name: Build installer
+        run: npx electron-builder --win --publish never
+        env:
+          # pilihan: tambah secrets ini untuk menandatangani installer (sijil code-signing). Kosong = tidak ditandatangani.
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json | ConvertFrom-Json).version
+          7z a -tzip "dist/IEMunity-Portable-$v.zip" ./dist/win-unpacked/*
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = (Get-Content package.json | ConvertFrom-Json).version
+          $tag = "${{ github.ref_name }}"
+          $files = @("dist/IEMunity-Setup-$v.exe", "dist/IEMunity-Setup-$v.exe.blockmap", "dist/latest.yml", "dist/IEMunity-Portable-$v.zip")
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag @files --title "IEMunity $tag" --generate-notes
+          } else {
+            gh release upload $tag @files --clobber
+          }

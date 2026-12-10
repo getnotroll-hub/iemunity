@@ -4,9 +4,26 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **10,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, and write EQ directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.1.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green)
+![Version](https://img.shields.io/badge/version-1.3.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
+
+## 🆕 What's new
+
+**1.3.0**
+- **Equalizer APO, one click** — Tools → *Apply to Equalizer APO* writes `iemunity.txt` and a single `Include:` line to `config.txt` (original backed up once); optional live sync while you edit
+- **Audition matches the graph** — an AudioWorklet runs the same biquads as the graph (Q-based shelves, LP / HP / notch included), so what you hear is what you see
+- **Device-aware AutoEQ** — respects the connected dongle's filter count, gain range and filter types
+- **LP / HP / notch filters**, 1/12–1/3 octave smoothing presets, keyboard control of EQ nodes (arrows, Shift = bigger steps, Delete)
+- **Interactive target editor** — drag 16 control points on the graph and save as a custom target
+- **Rank the database by target**, and a **per-band deviation heatmap**; Harman PPR shown for over-ear rigs (Olive 2013 over-ear model only)
+- **REW / ARTA text import** (whitespace, tab, comments, phase columns ignored)
+- **PNG / PDF report**, **library backup & restore**, optional **Bahasa Melayu** interface shell
+- **Fixed:** Crinacle 711 measurements failed to load (the site switched to tab-separated data)
+- Unit tests (`npm test`), lint (`npm run lint`), CI, and a tag-triggered release workflow
+
+**1.2.0** — undo/redo, real blind test (EQ vs original with p-value, masked-name IEM mode), level-matched A/B, headroom & clipping prediction, squig.link share-link import, one-click multi-format export, collection tags/ratings, responsive layout, and a large bug-fix and UX pass.
+
 
 ## ✨ Features
 
