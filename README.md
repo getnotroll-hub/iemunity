@@ -4,11 +4,13 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **10,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, and write EQ directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.3.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green)
+![Version](https://img.shields.io/badge/version-1.3.1-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
 
 ## 🆕 What's new
+
+**1.3.1** — fixes the AutoEq index refresh (GitHub truncates the repository listing, so it failed every time) and explains *why* a source is unreachable (DNS, timeout, rate limit, HTTP status); startup now says when sources could not be reached.
 
 **1.3.0**
 - **Equalizer APO, one click** — Tools → *Apply to Equalizer APO* writes `iemunity.txt` and a single `Include:` line to `config.txt` (original backed up once); optional live sync while you edit
