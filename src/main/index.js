@@ -2,6 +2,8 @@ import { app, BrowserWindow, ipcMain, dialog, session, shell, Tray, Menu, global
 import { join, dirname, basename } from 'path'
 import fs from 'fs'
 import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels } from './parsers'
+import { lookup as dnsLookup } from 'dns/promises'
+import { isPrivateAddress } from './net'
 
 // Log amaran/ralat ke konsol DAN fail (userData/iemunity.log, dipusing pada 512 KB) — dulu banyak kegagalan ditelan senyap
 // sehingga punca masalah (cache rosak, sumber gagal, config APO tak boleh dibaca) mustahil dijejak.
@@ -56,6 +58,20 @@ const BROWSER_HEADERS = {
 
 // fetch dengan timeout — tanpa ini, network yang tergantung akan bekukan "Loading database" selamanya
 const fetchT = (url, opts = {}, ms = 20000) => fetch(url, { ...opts, signal: AbortSignal.timeout(ms) })
+
+// ── Laman tersuai (dimasukkan pengguna): hanya alamat AWAM. Nama hos diselesaikan dahulu dan semua alamat yang
+// dipulangkan diperiksa; redirect TIDAK diikuti (redirect: 'error'), supaya laman awam tak boleh mengalih ke intranet.
+async function assertPublicUrl(urlStr) {
+  const u = new URL(urlStr)
+  if (u.protocol !== 'https:') throw new Error('Only https sites are allowed')
+  const addrs = await dnsLookup(u.hostname, { all: true })
+  if (!addrs.length || addrs.some((a) => isPrivateAddress(a.address))) throw new Error('That address points to a private network')
+  return u
+}
+async function fetchPublic(urlStr, opts = {}, ms = 20000) {
+  await assertPublicUrl(urlStr)
+  return fetch(urlStr, { ...opts, redirect: 'error', signal: AbortSignal.timeout(ms) })
+}
 
 // sumber yang gagal di-refresh (offline) — dilaporkan ke renderer selepas Refresh
 const offlineSources = new Map() // nama sumber → sebab ringkas
@@ -175,7 +191,7 @@ function saveCustomSites(list) {
   fs.writeFileSync(CUSTOM_SITES_FILE, JSON.stringify(list, null, 2), 'utf-8')
 }
 function allSquigSites() {
-  return [...SQUIG_SITES, ...loadCustomSites().map((s) => ({ name: s.name, url: s.url, rig: '711' }))]
+  return [...SQUIG_SITES, ...loadCustomSites().map((s) => ({ name: s.name, url: s.url, rig: '711', custom: true }))]
 }
 function normaliseSiteUrl(raw) {
   let u
@@ -197,7 +213,8 @@ async function getSquigBooks() {
     allSquigSites().map(async (site) => {
       let book = null
       try {
-        const r = await fetchT(site.url + 'data/phone_book.json', { headers: BROWSER_HEADERS })
+        const bookUrl = site.url + 'data/phone_book.json'
+        const r = site.custom ? await fetchPublic(bookUrl, { headers: BROWSER_HEADERS }) : await fetchT(bookUrl, { headers: BROWSER_HEADERS })
         if (!r.ok) throw new Error(String(r.status))
         book = await r.json()
         writeJsonCache(`book_squig_${site.name}`, book)
@@ -628,7 +645,14 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
       if (!points) {
         const url = site.url + 'data/' + encodeURIComponent(`${sq.file} ${ch}.txt`)
         try {
-          const text = await fetchWithHeaders(url)
+          let text
+          if (site.custom) {
+            const r = await fetchPublic(url, { headers: BROWSER_HEADERS })
+            if (!r.ok) throw new Error(`HTTP ${r.status}`)
+            text = await r.text()
+          } else {
+            text = await fetchWithHeaders(url)
+          }
           points = parseSquigRew(text)
         } catch (e) {
           // satu saluran (L/R) boleh tiada di server — bukan ralat; tetapi catat supaya boleh dijejak
@@ -673,7 +697,7 @@ ipcMain.handle('squig-site-add', async (_e, rawUrl) => {
   const list = loadCustomSites()
   if (list.some((s) => s.url === url) || SQUIG_SITES.some((s) => s.url === url)) throw new Error('That site is already in the list')
   if (list.length >= 20) throw new Error('At most 20 extra sites')
-  const r = await fetchT(`${url}data/phone_book.json`, { headers: BROWSER_HEADERS })
+  const r = await fetchPublic(`${url}data/phone_book.json`, { headers: BROWSER_HEADERS })
   if (!r.ok) throw new Error(`The site has no phone book (HTTP ${r.status})`)
   const book = await r.json()
   if (!Array.isArray(book) || !book.some((m) => m && Array.isArray(m.phones))) throw new Error('The phone book is not in the squig.link format')
