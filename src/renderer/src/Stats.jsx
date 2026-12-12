@@ -299,7 +299,6 @@ export function AmpCalc({ curves }) {
   })
   return (
     <div className="ampcalc">
-      <h3>Amp Power Calculator</h3>
       {match && (
         <button className="model-btn" onClick={() => {
           const lk = Object.keys(LOOKUP).find((k) => match.name.toLowerCase().includes(k.toLowerCase()))

@@ -217,7 +217,6 @@ export function CrossoverSim({ curves, onResult }) {
 
   return (
     <div className="crossover">
-      <h3>Crossover Simulation</h3>
       <p className="hint">Blend sub-bass from one IEM with the rest of another IEM's tuning.</p>
       <div className="row">
         <select value={lowSrc} onChange={(e) => setLowSrc(e.target.value)}>
@@ -309,7 +308,6 @@ export function HearingTest({ onProfileSave }) {
 
   return (
     <div className="hearing">
-      <h3>Hearing Test</h3>
       <p className="hint">Play tone → lower the level until just audible → "Mark". Test each band (click band buttons). Use headphones at moderate volume in a quiet room.</p>
       <div className="row">
         <button className="primary" onClick={running ? stopTone : playTone}>{running ? '■ Stop' : '▶ Test tone'}</button>

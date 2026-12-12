@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { warn } from '../log'
+import Card from './Card'
 
 // Sandaran / pulihan EQ dongle. Sandaran automatik (sebelum setiap Push) disimpan dalam folder data aplikasi.
 export default function DeviceBackups({ canRead, autoBackup, onAutoBackup, tick, onBackupToFile, onRestoreFromFile, onRestoreEntry }) {
@@ -18,8 +19,7 @@ export default function DeviceBackups({ canRead, autoBackup, onAutoBackup, tick,
   }
 
   return (
-    <div className="device-backups">
-      <h3>Dongle backup</h3>
+    <Card title="Dongle backup" className="device-backups">
       <label className="chk" title={canRead ? '' : 'This dongle cannot be read back, so its EQ cannot be backed up automatically'}>
         <input type="checkbox" checked={autoBackup} disabled={!canRead} onChange={(e) => onAutoBackup(e.target.checked)} /> Back up the dongle’s EQ automatically before every Push
       </label>
@@ -43,6 +43,6 @@ export default function DeviceBackups({ canRead, autoBackup, onAutoBackup, tick,
         </>
       )}
       {list.length === 0 && <p className="hint">No automatic backups yet. One is made each time you Push to a dongle that can be read back.</p>}
-    </div>
+    </Card>
   )
 }

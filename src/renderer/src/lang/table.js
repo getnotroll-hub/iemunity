@@ -465,6 +465,10 @@ export const ROWS = [
   ['Decoding track…', 'Menyahkod trek…', 'Mendekode trek…', '正在解码曲目…'],
   ['Load an audio track first', 'Muatkan trek audio dahulu', 'Muat trek audio dulu', '请先加载音频曲目'],
   // ── sandaran dongle / profil → dongle ──
+  ['Unit Variance Compare', 'Banding Varians Unit', 'Bandingkan Variansi Unit', '个体差异对比'],
+  ['Dongle sync', 'Segerak dongle', 'Sinkron dongle', '设备同步'],
+  ['Band levels', 'Aras jalur', 'Level band', '频段电平'],
+  ['Curves', 'Lengkung', 'Kurva', '曲线'],
   ['Dongle backup', 'Sandaran dongle', 'Cadangan dongle', '设备备份'],
   ['Back up the dongle’s EQ automatically before every Push', 'Sandarkan EQ dongle secara automatik sebelum setiap Push', 'Cadangkan EQ dongle secara otomatis sebelum setiap Push', '每次推送前自动备份设备中的 EQ'],
   ['This dongle cannot be read back, so its EQ cannot be backed up automatically', 'Dongle ini tidak boleh dibaca semula, jadi EQ-nya tidak boleh disandarkan secara automatik', 'Dongle ini tidak bisa dibaca kembali, sehingga EQ-nya tidak dapat dicadangkan otomatis', '此设备无法回读，因此无法自动备份其 EQ'],

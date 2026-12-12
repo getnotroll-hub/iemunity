@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { HID_DEVICE_CONFIG, SERIAL_DEVICE_CONFIG, matchHidDevice, resolveConstraints } from './deviceConfig'
 import { warn } from './log'
+import Card from './components/Card'
 import { compareEq } from './eqCompare'
 import { calcPreamp } from './dsp'
 import { HANDLER_CAPS } from './deviceStatus'
@@ -1009,8 +1010,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
   const writableSlots = connected ? (devRef.current?.modelConfig?.availableSlots || []).filter((s) => s.id >= 0) : []
 
   return (
-    <div className="devicepanel">
-      <h3>Device PEQ</h3>
+    <Card title="Device PEQ" className="devicepanel">
       {!connected && (
         <>
           <div className="row">
@@ -1073,6 +1073,6 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
           <p className="hint">Tips: close other WalkPlay/VC apps using the dongle, try a different USB port.</p>
         </details>
       )}
-    </div>
+    </Card>
   )
 }
