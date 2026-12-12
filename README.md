@@ -4,11 +4,13 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.4.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.4.1-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 ---
 
 ## 🆕 What's new
+
+**1.4.1** — the CrinEar Protocol Max is now confirmed on real hardware: Push and Pull were verified by reading the filters back from the device, and the Device tab lists it under “Tested on hardware”. No functional changes otherwise.
 
 **1.4.0**
 - **Profiles with auto-switch** — save an EQ with a match text (e.g. your DAC's name). When Windows' default output or a connected dongle matches, IEMunity loads that profile (optionally also writes it to Equalizer APO)
@@ -195,7 +197,7 @@ Honest notes on what is and is not covered:
 - **Hardware coverage depends on the protocol tables.** Device support is ported from open-source protocols; behaviour on real hardware was not re-verified for every device in recent releases.
 - **Equalizer APO integration is Windows-only** and relies on APO resolving `Include: iemunity.txt` relative to its config folder. Writing to Program Files may need permission; the app tells you if Windows denies it.
 - **Translations are hand-written, not exhaustive.** Panels, buttons, hints and the common status messages are covered; rare error texts, device names and anything coming from a data source stay in English. Indonesian and Chinese in particular would benefit from a native-speaker review.
-- **No hardware has been verified by the maintainer.** The Device tab lists what is implemented (push / pull per brand) and shows “no report yet” for hardware confirmation; byte-level tests only guard against *accidental changes* to the packets, they cannot prove a protocol is right.
+- **Only one dongle has been verified on real hardware:** the CrinEar Protocol Max (WalkPlay protocol, `3302:43CC`) — Push and Pull were confirmed by reading the filters back from the device. Every other brand shows “no report yet” in the Device tab; byte-level tests only guard against *accidental changes* to the packets, they cannot prove a protocol is right. Reports for other dongles are welcome.
 - **Auto-switch needs readable output names.** If Windows hides audio output names from the app, only USB dongles can trigger a profile (the Library tab says so).
 - **The database has no prices.** “Max price” in *Rank vs target* only uses prices you enter in My Collection.
 - **The installer is not code-signed**, and the portable build does not auto-update.
