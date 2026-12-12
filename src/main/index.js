@@ -1,6 +1,22 @@
-import { app, BrowserWindow, ipcMain, dialog, session } from 'electron'
-import { join } from 'path'
+import { app, BrowserWindow, ipcMain, dialog, session, shell, Tray, Menu, globalShortcut, nativeImage } from 'electron'
+import { join, dirname } from 'path'
 import fs from 'fs'
+import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels } from './parsers'
+
+// Log amaran/ralat ke konsol DAN fail (userData/iemunity.log, dipusing pada 512 KB) — dulu banyak kegagalan ditelan senyap
+// sehingga punca masalah (cache rosak, sumber gagal, config APO tak boleh dibaca) mustahil dijejak.
+const LOG_FILE = join(app.getPath('userData'), 'iemunity.log')
+function logWarn(where, e) {
+  const msg = e && e.message ? e.message : String(e)
+  const line = `${new Date().toISOString()} [${where}] ${msg}`
+  console.warn(line)
+  try {
+    if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > 512 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + '.old')
+    fs.appendFileSync(LOG_FILE, line + '\n')
+  } catch (err) {
+    console.warn(`log write failed: ${err.message}`)
+  }
+}
 
 // auto-update (GitHub releases) — hanya aktif dalam build packaged (bukan dev)
 let autoUpdater = null
@@ -10,7 +26,22 @@ try {
     autoUpdater.autoDownload = false
     autoUpdater.autoInstallOnAppQuit = true
   }
-} catch (_) {}
+} catch (e) {
+  logWarn('electron-updater unavailable', e)
+}
+// Build portable (zip win-unpacked) tiada pemasang NSIS → tiada "Uninstall IEMunity.exe" di sebelah exe. Ia tak boleh
+// auto-update (quitAndInstall akan menjalankan pemasang), jadi semakan kemas kini guna API GitHub dan beri pautan muat turun.
+const RELEASES_URL = 'https://github.com/getnotroll-hub/iemunity/releases/latest'
+const IS_PORTABLE = app.isPackaged && !fs.existsSync(join(dirname(process.execPath), 'Uninstall IEMunity.exe'))
+function cmpVersion(a, b) {
+  const pa = String(a).replace(/^v/i, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0)
+  const pb = String(b).replace(/^v/i, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0)
+    if (d) return d > 0 ? 1 : -1
+  }
+  return 0
+}
 
 const DATA_DIR = app.isPackaged
   ? join(process.resourcesPath, 'data')
@@ -146,52 +177,10 @@ async function getSquigBooks() {
         book = readJsonCache(`book_squig_${site.name}`)
       }
       if (!book) return { site, models: [] }
-      const models = []
-      for (const m of book) {
-        for (const p of m.phones) {
-          if (typeof p === 'string') {
-            models.push({ name: `${m.name} ${p}`.trim(), brand: m.name, file: p.trim() })
-          } else {
-            const base = `${m.name} ${p.name}`.trim()
-            const files = Array.isArray(p.file) ? p.file : [p.file]
-            if (files.length > 1 && p.suffix && Array.isArray(p.suffix) && p.suffix.length === files.length) {
-              files.forEach((f, i) => models.push({ name: `${base} ${p.suffix[i]}`.trim(), brand: m.name, file: (f || '').toString().trim() }))
-            } else {
-              models.push({ name: base, brand: m.name, file: (files[0] || p.name).toString().trim() })
-            }
-          }
-        }
-      }
-      return { site, models: models.filter((x) => x.file) }
+      return { site, models: squigBookToModels(book) }
     })
   )
   return squigBooksCache
-}
-
-function parseSquigRew(text) {
-  // squig txt formats: tab-separated, comma, atau space-separated (REW "Freq(Hz) SPL(dB) Phase")
-  const points = []
-  for (const line of text.split(/\r?\n/)) {
-    if (line.startsWith('*') || line.startsWith('!') || !line.trim()) continue
-    const parts = line.trim().split(/[\s\t,]+/)
-    const f = parseFloat(parts[0])
-    const v = parseFloat(parts[1])
-    if (isFinite(f) && isFinite(v)) points.push([f, v])
-  }
-  return points
-}
-
-function parseAutoeqCsv(content) {
-  const points = []
-  const lines = content.split(/\r?\n/).slice(1)
-  for (const line of lines) {
-    if (!line.trim()) continue
-    const [f, v] = line.split(',')
-    const fr = parseFloat(f)
-    const db = parseFloat(v)
-    if (isFinite(fr) && isFinite(db)) points.push([fr, db])
-  }
-  return points
 }
 
 let phoneBooksPromise = null
@@ -202,9 +191,20 @@ function readPointsCache(file) {
   try {
     const pts = JSON.parse(fs.readFileSync(file, 'utf-8'))
     if (Array.isArray(pts) && pts.length) return pts
-  } catch (_) {}
-  try { fs.rmSync(file) } catch (_) {}
+  } catch (e) {
+    logWarn(`corrupt cache file ${file}`, e)
+  }
+  try { fs.rmSync(file) } catch (e) { logWarn(`could not remove cache file ${file}`, e) }
   return null
+}
+
+// tulis cache measurement — kegagalan (cakera penuh/kebenaran) TIDAK patut menggagalkan measurement yang sudah dimuat turun
+function writeCacheFile(file, points) {
+  try {
+    fs.writeFileSync(file, JSON.stringify(points))
+  } catch (e) {
+    logWarn(`cache write failed ${file}`, e)
+  }
 }
 
 function readJsonCache(key) {
@@ -218,7 +218,9 @@ function readJsonCache(key) {
 function writeJsonCache(key, data) {
   try {
     fs.writeFileSync(join(CACHE_DIR, key + '.json'), JSON.stringify(data))
-  } catch (_) {}
+  } catch (e) {
+    logWarn(`cache write failed ${key}`, e)
+  }
 }
 
 // Cache PROMISE (bukan hasil separuh siap) — panggilan serentak (StrictMode / refresh) kongsi satu fetch
@@ -245,35 +247,6 @@ function getPhoneBooks() {
     })()
   }
   return phoneBooksPromise
-}
-
-function bookToModels(book, rig) {
-  const models = []
-  for (const manufacturer of book) {
-    const mName = manufacturer.suffix ? `${manufacturer.name} ${manufacturer.suffix}` : manufacturer.name
-    for (const model of manufacturer.phones) {
-      if (typeof model === 'string') {
-        models.push({ brand: mName, name: `${mName} ${model}`, files: [model.trim()], rig })
-      } else {
-        const base = `${mName} ${model.name}`
-        if (model.suffix && Array.isArray(model.file) && Array.isArray(model.suffix)) {
-          model.file.forEach((f, i) => {
-            models.push({ brand: mName, name: `${base} ${model.suffix[i]}`, files: [f.trim()], rig })
-          })
-        } else if (Array.isArray(model.file)) {
-          if (model.file.length > 1 && model.file.length === new Set(model.file.map((f) => f.replace(/\s+[LR]\d?\.txt$/i, ''))).size) {
-            // multiple distinct measurements = variants
-            model.file.forEach((f) => models.push({ brand: mName, name: `${base} (${f.replace(/\.txt$/i, '')})`, files: [f.trim()], rig }))
-          } else {
-            models.push({ brand: mName, name: base, files: model.file.map((f) => f.trim()), rig })
-          }
-        } else {
-          models.push({ brand: mName, name: base, files: [(model.file || model.name).toString().trim()], rig })
-        }
-      }
-    }
-  }
-  return models
 }
 
 async function fetchWithHeaders(url) {
@@ -311,25 +284,12 @@ async function fetchMeasurementFile(urlBase, fileName, channel) {
       const text = await fetchWithHeaders(url)
       const points = parseRewCsv(text)
       if (points.length > 0) return points
-    } catch (_) {
-      // try next candidate
+    } catch (e) {
+      // cuba calon nama fail seterusnya; catat supaya jelas kenapa akhirnya "not found"
+      logWarn(`measurement candidate failed ${url}`, e)
     }
   }
   return null
-}
-
-function parseRewCsv(text) {
-  const points = []
-  for (const line of text.split(/\r?\n/)) {
-    if (line.startsWith('*') || line.startsWith('!') || line.trim() === '') continue
-    // Crinacle menukar data 711 kepada format dipisah TAB ("Frequency\tdB\tUnweighted") — pemisah koma sahaja
-    // menyebabkan SEMUA ukuran 711 gagal ("Measurement data not found"). Terima koma/tab/ruang putih.
-    const parts = line.trim().split(/[\s,;]+/)
-    const f = parseFloat(parts[0])
-    const v = parseFloat(parts[1])
-    if (isFinite(f) && isFinite(v)) points.push([f, v])
-  }
-  return points
 }
 
 function loadTargets() {
@@ -351,6 +311,84 @@ function loadTargets() {
   return targets
 }
 
+// ── Tetapan aplikasi (userData/settings.json): tray, tutup-ke-tray, hotkey global ──
+const SETTINGS_FILE = join(app.getPath('userData'), 'settings.json')
+let settings = { closeToTray: false, hotkeys: false }
+function loadSettings() {
+  try {
+    const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'))
+    if (j && typeof j === 'object') settings = { closeToTray: j.closeToTray === true, hotkeys: j.hotkeys === true }
+  } catch (e) {
+    if (e.code !== 'ENOENT') logWarn('settings read', e) // fail tiada = pertama kali; rosak = guna default
+  }
+}
+function saveSettings() {
+  try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2)) } catch (e) { logWarn('settings write', e) }
+}
+
+let mainWin = null
+let tray = null
+let quitting = false
+let trayState = { profiles: [], active: null }
+
+function showMainWindow() {
+  if (!mainWin || mainWin.isDestroyed()) { createWindow(); return }
+  if (mainWin.isMinimized()) mainWin.restore()
+  mainWin.show()
+  mainWin.focus()
+}
+function sendToRenderer(channel, payload) {
+  if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(channel, payload)
+}
+function trayIconImage() {
+  const p = app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png')
+  const img = nativeImage.createFromPath(p)
+  return img.isEmpty() ? img : img.resize({ width: 16, height: 16 })
+}
+function refreshTrayMenu() {
+  if (!tray) return
+  const profiles = trayState.profiles.slice(0, 20).map((name) => ({
+    label: name, type: 'radio', checked: name === trayState.active,
+    click: () => sendToRenderer('tray-action', { action: 'profile', name })
+  }))
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Show IEMunity', click: showMainWindow },
+    { type: 'separator' },
+    { label: 'Toggle system EQ (Equalizer APO)', click: () => sendToRenderer('tray-action', { action: 'toggle-eq' }) },
+    ...(profiles.length ? [{ label: 'Profiles', submenu: profiles }] : []),
+    { type: 'separator' },
+    { label: 'Quit IEMunity', click: () => { quitting = true; app.quit() } }
+  ]))
+}
+function syncTray() {
+  if (settings.closeToTray && !tray) {
+    const icon = trayIconImage()
+    if (icon.isEmpty()) { logWarn('tray', new Error('tray icon not found — close-to-tray disabled')); settings.closeToTray = false; saveSettings(); return }
+    tray = new Tray(icon)
+    tray.setToolTip('IEMunity')
+    tray.on('click', showMainWindow)
+    refreshTrayMenu()
+  } else if (!settings.closeToTray && tray) {
+    tray.destroy()
+    tray = null
+    if (mainWin && !mainWin.isDestroyed() && !mainWin.isVisible()) mainWin.show() // jangan tinggalkan tetingkap tersembunyi tanpa tray
+  }
+}
+// Hotkey global (pilihan, mati secara default — elak berebut dengan aplikasi lain). Mengembalikan kombinasi yang gagal didaftar.
+// (Ctrl+Alt+↑/↓ sengaja dielak: ia pintasan putar-skrin pada sesetengah pemacu grafik Intel)
+const HOTKEYS = { 'CommandOrControl+Alt+E': 'toggle-eq', 'CommandOrControl+Alt+PageUp': 'next-profile', 'CommandOrControl+Alt+PageDown': 'prev-profile' }
+function applyHotkeys() {
+  globalShortcut.unregisterAll()
+  const failed = []
+  if (!settings.hotkeys) return failed
+  for (const [accel, action] of Object.entries(HOTKEYS)) {
+    let ok = false
+    try { ok = globalShortcut.register(accel, () => sendToRenderer('tray-action', { action })) } catch (e) { logWarn(`hotkey ${accel}`, e) }
+    if (!ok) failed.push(accel)
+  }
+  return failed
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1500,
@@ -363,11 +401,18 @@ function createWindow() {
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: true // preload hanya guna contextBridge/ipcRenderer, jadi sandbox selamat dan mengurangkan kesan jika renderer dieksploitasi
     }
   })
   // Fail yang di-drop di luar zon drop (cth. atas sidebar) akan NAVIGATE window ke fail itu
   // dan hilangkan seluruh state — sekat. Reload ke URL yang sama masih dibenarkan.
+  mainWin = win
+  win.on('closed', () => { if (mainWin === win) mainWin = null })
+  // "Tutup ke tray": sembunyikan (bukan musnahkan) supaya hotkey/tray boleh terus menghantar tindakan ke renderer
+  win.on('close', (e) => {
+    if (settings.closeToTray && tray && !quitting) { e.preventDefault(); win.hide() }
+  })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e, navUrl) => {
     if (navUrl !== win.webContents.getURL()) e.preventDefault()
@@ -379,7 +424,13 @@ function createWindow() {
   }
 }
 
+// Satu instans sahaja: pelancaran kedua (cth. klik pintasan sedangkan app di tray) memfokus tetingkap sedia ada
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) app.quit()
+else app.on('second-instance', () => showMainWindow())
+
 app.whenReady().then(() => {
+  if (!gotLock) return
   // Grant WebHID & Web Serial device access (device PEQ feature)
   const ses = session.defaultSession
   ses.setDevicePermissionHandler((_details) => true)
@@ -401,14 +452,38 @@ app.whenReady().then(() => {
     return false
   })
 
+  loadSettings()
   createWindow()
+  syncTray()
+  applyHotkeys()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
+app.on('before-quit', () => { quitting = true })
+app.on('will-quit', () => { globalShortcut.unregisterAll() })
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+ipcMain.handle('settings-get', () => ({ ...settings, hotkeyList: Object.entries(HOTKEYS).map(([accel, action]) => ({ accel, action })) }))
+ipcMain.handle('settings-set', (_e, patch) => {
+  if (!patch || typeof patch !== 'object') throw new Error('Invalid settings')
+  if (typeof patch.closeToTray === 'boolean') settings.closeToTray = patch.closeToTray
+  if (typeof patch.hotkeys === 'boolean') settings.hotkeys = patch.hotkeys
+  saveSettings()
+  syncTray()
+  const failedHotkeys = applyHotkeys()
+  return { settings: { ...settings }, failedHotkeys, trayActive: !!tray }
+})
+ipcMain.handle('tray-state', (_e, state) => {
+  if (state && Array.isArray(state.profiles)) {
+    trayState = { profiles: state.profiles.filter((p) => typeof p === 'string').slice(0, 20), active: typeof state.active === 'string' ? state.active : null }
+    refreshTrayMenu()
+  }
+  return true
 })
 
 ipcMain.handle('db-refresh', async () => {
@@ -492,16 +567,20 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
       `https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/measurements/${encodeURIComponent(src.source)}/data/${src.form}/${encodeURIComponent(src.file)}`
     ]
     let text = null
+    let lastErr = null
     for (const u of tryUrls) {
       try {
         text = await fetchWithHeaders(u)
         break
-      } catch (_) {}
+      } catch (e) {
+        lastErr = e
+        logWarn(`AutoEq download failed ${u}`, e)
+      }
     }
-    if (!text) throw new Error('Measurement download failed (CDN + GitHub both failed)')
+    if (!text) throw new Error(`Measurement download failed (CDN + GitHub both failed: ${reasonOf(lastErr)})`)
     const points = parseAutoeqCsv(text)
     if (!points.length) throw new Error('Empty measurement')
-    fs.writeFileSync(cacheFile, JSON.stringify(points))
+    writeCacheFile(cacheFile, points)
     return { AVG: points }
   }
 
@@ -521,10 +600,12 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
         try {
           const text = await fetchWithHeaders(url)
           points = parseSquigRew(text)
-        } catch (_) {
+        } catch (e) {
+          // satu saluran (L/R) boleh tiada di server — bukan ralat; tetapi catat supaya boleh dijejak
+          logWarn(`squig ${site.name} ${sq.file} ${ch}`, e)
           points = null
         }
-        if (points && points.length) fs.writeFileSync(cacheFile, JSON.stringify(points))
+        if (points && points.length) writeCacheFile(cacheFile, points)
       }
       if (points && points.length > 0) out[ch] = points
     }
@@ -544,7 +625,7 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
       let points = readPointsCache(cacheFile)
       if (!points) {
         points = await fetchMeasurementFile(urlBase, fileName, ch)
-        if (points) fs.writeFileSync(cacheFile, JSON.stringify(points))
+        if (points) writeCacheFile(cacheFile, points)
       }
       if (points && points.length > 0) out[ch] = points
     }
@@ -556,8 +637,27 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
 ipcMain.handle('db-targets', () => loadTargets())
 
 // ── auto-update IPC ──
+ipcMain.handle('app-info', () => ({ version: app.getVersion(), portable: IS_PORTABLE, packaged: app.isPackaged, platform: process.platform, logFile: LOG_FILE }))
+
+ipcMain.handle('open-releases', () => { shell.openExternal(RELEASES_URL); return true })
+
+// Portable: semak versi terkini melalui API GitHub (electron-updater tak sesuai — ia akan menjalankan pemasang)
+async function checkPortableUpdate() {
+  const current = app.getVersion()
+  const r = await fetchT('https://api.github.com/repos/getnotroll-hub/iemunity/releases/latest', { headers: { 'User-Agent': 'IEMunity', Accept: 'application/vnd.github+json' } }, 15000)
+  if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? `GitHub rate limit (HTTP ${r.status})` : `GitHub HTTP ${r.status}`)
+  const j = await r.json()
+  const latest = String(j.tag_name || '').replace(/^v/i, '')
+  if (!latest) throw new Error('No release found')
+  if (cmpVersion(latest, current) > 0) return { available: true, portable: true, current, latest, notes: String(j.body || '').slice(0, 500) }
+  return { available: false, portable: true, current, latest }
+}
+
 ipcMain.handle('update-check', async () => {
-  if (!autoUpdater) return { available: false, reason: 'dev-mode atau updater tak available' }
+  if (IS_PORTABLE) {
+    try { return await checkPortableUpdate() } catch (e) { logWarn('portable update check', e); return { available: false, portable: true, reason: reasonOf(e) } }
+  }
+  if (!autoUpdater) return { available: false, reason: 'updates are only checked in the installed app, not in development mode' }
   try {
     const result = await autoUpdater.checkForUpdates()
     const current = app.getVersion()
@@ -699,7 +799,9 @@ ipcMain.handle('import-squig', async (_e, rawUrl) => {
         const text = await fetchWithHeaders(dataBase + encodeURIComponent(`${name} ${ch}.txt`))
         const pts = parseSquigRew(text)
         if (pts.length > 1) channels[ch] = pts
-      } catch (_) {}
+      } catch (e) {
+        logWarn(`import-squig ${name} ${ch}`, e)
+      }
     }
     if (channels.L || channels.R) out.push({ name, channels })
     else failed.push(name)
@@ -734,9 +836,13 @@ ipcMain.handle('apo-detect', () => {
   const dir = findApoDir()
   if (!dir) return { found: false, reason: 'Equalizer APO was not found in Program Files' }
   let included = false
-  try { included = APO_INCLUDE_RE.test(fs.readFileSync(join(dir, 'config.txt'), 'utf-8')) } catch (_) {}
+  try { included = APO_INCLUDE_RE.test(fs.readFileSync(join(dir, 'config.txt'), 'utf-8')) } catch (e) { logWarn('apo-detect: read config.txt', e) }
   let active = false
-  try { active = fs.readFileSync(join(dir, APO_FILE), 'utf-8').split(/\r?\n/).some((l) => /^\s*(Preamp|Filter)/i.test(l)) } catch (_) {}
+  try {
+    active = fs.readFileSync(join(dir, APO_FILE), 'utf-8').split(/\r?\n/).some((l) => /^\s*(Preamp|Filter)/i.test(l))
+  } catch (e) {
+    if (e.code !== 'ENOENT') logWarn('apo-detect: read iemunity.txt', e) // belum pernah diapply = normal
+  }
   return { found: true, dir, included, active }
 })
 ipcMain.handle('apo-apply', (_e, text) => {
@@ -789,7 +895,7 @@ ipcMain.handle('save-pdf', async (_e, pngDataUrl, defaultName, landscape) => {
     return true
   } finally {
     win.destroy()
-    try { fs.rmSync(tmp) } catch (_) {}
+    try { fs.rmSync(tmp) } catch (e) { logWarn('save-pdf: temp cleanup', e) }
   }
 })
 

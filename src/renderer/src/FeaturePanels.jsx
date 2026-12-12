@@ -1,6 +1,8 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
 import { biquadCoeffs, biquadDb, binomialTwoSided, harmanPprOverEar, rigClassOfRig, rigClassOfTarget } from './dsp'
 import { calcPreferenceScore } from './Stats'
+import { warn } from './log'
+import { safeSetItem } from './storage'
 export { binomialTwoSided }
 
 function rmsDist(a, b, from = 40, to = 10000) {
@@ -111,11 +113,21 @@ export function FindSimilar({ curve, models, onLoad }) {
 // ── Susun pangkalan data ikut sasaran ──
 // Muat turun (dan cache) ukuran setiap model dalam sampel, kemudian skor terhadap sasaran terpilih. Skor = padanan RMS;
 // untuk rig over-ear dipaparkan juga PPR Harman (model over-ear sahaja). Hanya model dengan kelas rig yang sama dengan target.
-export function RankByTarget({ models, target, targetName, onLoad }) {
+// Padanan model ↔ senarai pengguna (koleksi/kegemaran): nama + rig + (source jika ada)
+// CATATAN: lengkung yang ditambah ke koleksi dari graf membawa source 'crinacle' (nilai lalai addModel) sedangkan entri
+// pangkalan data crinacle tiada source — tanpa normalisasi ini model Crinacle dalam koleksi tak pernah dipadan.
+const srcKey = (s) => (!s || s === 'crinacle' ? '' : s)
+export const sameEntry = (a, b) => a.name === b.name && a.rig === b.rig && srcKey(a.source) === srcKey(b.source)
+
+export function RankByTarget({ models, target, targetName, onLoad, collection = [], favorites = [] }) {
   const [results, setResults] = useState(null)
   const [scanning, setScanning] = useState(false)
   const [progress, setProgress] = useState('')
   const [scanSize, setScanSize] = useState(300)
+  const [scope, setScope] = useState('all') // all | collection | favorites
+  const [brandQ, setBrandQ] = useState('')
+  const [maxPrice, setMaxPrice] = useState('')
+  const [topN, setTopN] = useState(10)
   const cancelRef = useRef(false)
 
   const run = async () => {
@@ -124,7 +136,25 @@ export function RankByTarget({ models, target, targetName, onLoad }) {
     setResults(null)
     cancelRef.current = false
     const cls = rigClassOfTarget(targetName)
-    const pool = models.filter((m) => rigClassOfRig(m.rig) === cls)
+    let pool = models.filter((m) => rigClassOfRig(m.rig) === cls)
+    // skop "citarasa": hanya model dalam koleksi / kegemaran anda (harga hanya dari koleksi — pangkalan data tiada harga)
+    if (scope === 'collection') pool = pool.filter((m) => collection.some((c) => sameEntry(c, m)))
+    else if (scope === 'favorites') pool = pool.filter((m) => favorites.some((f) => sameEntry(f, m)))
+    const words = brandQ.toLowerCase().split(/\s+/).filter(Boolean)
+    if (words.length) pool = pool.filter((m) => words.every((w) => `${m.name} ${m.brand || ''} ${m.source || ''}`.toLowerCase().includes(w)))
+    const priceCap = scope === 'collection' && maxPrice !== '' && Number.isFinite(+maxPrice) ? +maxPrice : null
+    if (priceCap !== null) {
+      pool = pool.filter((m) => {
+        const c = collection.find((x) => sameEntry(x, m))
+        return c && Number.isFinite(c.price) && c.price <= priceCap
+      })
+    }
+    if (!pool.length) {
+      setResults([])
+      setProgress('No models match these filters.')
+      setScanning(false)
+      return
+    }
     const stride = Math.max(1, pool.length / scanSize)
     const candidates = []
     for (let k = 0; k < scanSize && Math.floor(k * stride) < pool.length; k++) candidates.push(pool[Math.floor(k * stride)])
@@ -145,9 +175,17 @@ export function RankByTarget({ models, target, targetName, onLoad }) {
       })
     }
     scored.sort((a, b) => b.score - a.score || a.rms - b.rms)
-    setResults(scored.slice(0, 10))
+    setResults(scored.slice(0, topN))
     setProgress(cancelRef.current ? `Stopped — ${scored.length} scored` : `${scored.length} scored of ${pool.length.toLocaleString()} ${cls} models`)
     setScanning(false)
+  }
+
+  const exportCsv = async () => {
+    if (!results || !results.length || !window.api) return
+    const esc = (s) => (/[",\n]/.test(String(s)) ? `"${String(s).replace(/"/g, '""')}"` : String(s))
+    const lines = ['rank,model,source,rig,fit_score,rms_db', ...results.map((r, i) => [i + 1, esc(r.model.name), esc(r.model.source || ''), esc(r.model.rig), r.score, r.rms].join(','))]
+    const ok = await window.api.saveText(`ranking-${(targetName || 'target').replace(/[^\w-]+/g, '_')}.csv`, lines.join('\n'))
+    if (ok) setProgress('Ranking exported')
   }
 
   return (
@@ -166,8 +204,22 @@ export function RankByTarget({ models, target, targetName, onLoad }) {
             </label>
           )}
       </div>
+      <div className="row coll-filters">
+        <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="Which models to rank" disabled={scanning}>
+          <option value="all">Whole database</option>
+          <option value="collection">My collection only</option>
+          <option value="favorites">Favorites only</option>
+        </select>
+        <input type="text" placeholder="brand / name / source…" value={brandQ} onChange={(e) => setBrandQ(e.target.value)} aria-label="Filter models by brand, name or source" disabled={scanning} />
+        <input type="number" min="0" placeholder="max price" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} aria-label="Maximum price (collection items only)" disabled={scanning || scope !== 'collection'} title={scope === 'collection' ? 'Uses the price you entered in My Collection' : 'The database has no prices — switch to “My collection only” to filter by the prices you entered'} style={{ width: 90 }} />
+        <select value={topN} onChange={(e) => setTopN(+e.target.value)} aria-label="How many results" disabled={scanning}>
+          {[10, 25, 50].map((n) => <option key={n} value={n}>Top {n}</option>)}
+        </select>
+      </div>
+      <p className="hint">Tip: use the Target adj sliders (bass / treble) in the toolbar to describe your taste, then rank. The database has no prices — add them to items in My Collection.</p>
       {!target && <p className="hint">Pick a target in the toolbar, then rank models measured on the same rig type.</p>}
       {progress && <p className="hint" role="status">{progress}</p>}
+      {results && results.length > 0 && <div className="row"><button onClick={exportCsv}>⬇ Export ranking CSV</button></div>}
       {results && results.length > 0 && (
         <ul className="quick-list">
           {results.map((r, i) => (
@@ -198,7 +250,7 @@ const randBit = () => {
 
 
 const loadHistory = () => {
-  try { const h = JSON.parse(localStorage.getItem('blindHistory')); return Array.isArray(h) ? h : [] } catch (_) { return [] }
+  try { const h = JSON.parse(localStorage.getItem('blindHistory')); return Array.isArray(h) ? h : [] } catch (e) { warn('blindHistory read', e); return [] }
 }
 
 export function BlindTest({ curves, blind, setBlind, hasEq, onGoEq, setMaskNames }) {
@@ -211,7 +263,7 @@ export function BlindTest({ curves, blind, setBlind, hasEq, onGoEq, setMaskNames
   const pushHistory = (entry) => {
     const next = [{ date: new Date().toISOString(), ...entry }, ...history].slice(0, 20)
     setHistory(next)
-    try { localStorage.setItem('blindHistory', JSON.stringify(next)) } catch (_) {}
+    safeSetItem('blindHistory', JSON.stringify(next))
   }
 
   // ── EQ vs original ──

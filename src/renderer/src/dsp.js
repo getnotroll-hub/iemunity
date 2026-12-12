@@ -310,9 +310,11 @@ export function eqToAutoEqParametric(filters, preamp) {
 // Anggaran KASAR perbezaan rig (5128 tolak 711), dB. Sumber: corak umum — pinna 5128 lebih "hidup" di 2–5k dan
 // 7–10k. BUKAN kalibrasi tepat; hanya untuk meredakan salah-tafsir ketara. Sahkan dengan telinga.
 const RIG_5128_MINUS_711 = [[20, 0], [500, 0], [1000, 0], [2000, 1], [3000, 2], [4500, 1], [6000, 2], [8000, 4], [10000, 3], [14000, 1], [20000, 0]]
-export function rigOffsetDb(fromRig, toRig, f) {
+// `custom` (pilihan) = { points: [[freq, dB]…] } jadual "5128 tolak 711" buatan pengguna sendiri (lihat buildRigCompensation) —
+// menggantikan anggaran kasar di atas dengan data ukuran sebenar model yang sama pada kedua-dua rig.
+export function rigOffsetDb(fromRig, toRig, f, custom = null) {
   if (fromRig === toRig || (fromRig !== '5128' && fromRig !== '711') || (toRig !== '5128' && toRig !== '711')) return 0
-  const t = RIG_5128_MINUS_711
+  const t = custom && Array.isArray(custom.points) && custom.points.length > 1 ? custom.points : RIG_5128_MINUS_711
   let v = t[t.length - 1][1]
   if (f <= t[0][0]) v = t[0][1]
   else {
@@ -327,6 +329,28 @@ export function rigOffsetDb(fromRig, toRig, f) {
   }
   // 5128→711: tolak; 711→5128: tambah
   return fromRig === '5128' ? -v : v
+}
+
+// Bina jadual kompensasi rig daripada DUA ukuran model yang SAMA pada rig berbeza: p5128 dan p711 (titik [freq, dB]).
+// Hasil = purata terlicin (5128 − 711) pada 28 frekuensi kawalan, dijajar pada 500 Hz (= 0 dB di sana). Ralat meningkat bila
+// dua ukuran bukan unit yang sama / bukan model yang sama — pengguna bertanggungjawab memilih pasangan yang betul.
+export function buildRigCompensation(p5128, p711) {
+  if (!p5128 || !p711 || p5128.length < 2 || p711.length < 2) return null
+  const lo = Math.max(p5128[0][0], p711[0][0], 20)
+  const hi = Math.min(p5128[p5128.length - 1][0], p711[p711.length - 1][0], 20000)
+  if (!(hi > lo * 4)) return null
+  const raw = (f) => interp(p5128, f) - interp(p711, f)
+  // purata dalam tetingkap 1/3 oktaf di sekeliling setiap frekuensi kawalan
+  const mean = (f) => {
+    let s = 0
+    const N = 9
+    for (let i = 0; i < N; i++) s += raw(f * Math.pow(2, (i / (N - 1) - 0.5) / 3))
+    return s / N
+  }
+  const freqs = []
+  for (let i = 0; i < 28; i++) freqs.push(Math.round(lo * Math.pow(hi / lo, i / 27)))
+  const ref = mean(Math.min(Math.max(500, lo), hi))
+  return freqs.map((f) => [f, Math.round((mean(f) - ref) * 100) / 100])
 }
 
 export function eqToText(filters, preamp) {
@@ -372,10 +396,12 @@ export function parseEqText(text) {
   const pm = text.match(/Preamp:\s*(-?[\d.]+)/i)
   if (pm) preamp = parseFloat(pm[1])
   for (const line of lines) {
-    if (!/^Filter\s+\d+:/i.test(line)) continue
+    // "Filter 1: ON PK …" (AutoEq/Poweramp) DAN "Filter: ON PK …" (config.txt Equalizer APO — tiada nombor) — dulu hanya yang pertama
+    if (!/^\s*Filter\s*\d*\s*:/i.test(line)) continue
     const fc = line.match(/Fc\s+([\d.]+)\s*Hz/i)
     const g = line.match(/Gain\s+(-?[\d.]+)\s*dB/i)
-    const q = line.match(/Q\s+([\d.]+)/i)
+    const q = line.match(/\bQ\s+([\d.]+)/i)
+    const bw = line.match(/\bBW\s+Oct\s+([\d.]+)/i) // APO boleh nyatakan lebar jalur dalam oktaf, bukan Q
     const typeM = line.match(/\b(PK|LSQ|HSQ|LSC|HSC|LS|HS|LPQ|HPQ|LP|HP|NO)\b/i)
     const on = /\bON\b/i.test(line)
     const off = /\bOFF\b/i.test(line)
@@ -388,11 +414,18 @@ export function parseEqText(text) {
       if (type === 'HSC' || type === 'HS') type = 'HSQ'
       if (type === 'LPQ') type = 'LP'
       if (type === 'HPQ') type = 'HP'
+      // Q: nilai eksplisit → BW (oktaf) ditukar → default ikut jenis (shelf 0.707, selainnya 1.41)
+      let qv = q ? parseFloat(q[1]) : NaN
+      if (!Number.isFinite(qv) && bw) {
+        const o = parseFloat(bw[1])
+        if (o > 0) qv = Math.sqrt(Math.pow(2, o)) / (Math.pow(2, o) - 1)
+      }
+      if (!Number.isFinite(qv) || qv <= 0) qv = type === 'LSQ' || type === 'HSQ' ? 0.707 : 1.41
       filters.push({
         type,
         freq: parseFloat(fc[1]),
         gain: g ? parseFloat(g[1]) : 0,
-        q: q ? parseFloat(q[1]) : 1.41,
+        q: qv,
         enabled: !off && on
       })
     }

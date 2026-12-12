@@ -85,7 +85,7 @@ export default function Collection({ collection, curves, onAdd, onRemove, onUpda
         </div>
       )}
       {collection.length > 0 && shown.length === 0 && <p className="hint">No items match the filter.</p>}
-      <ul className="quick-list coll-list">
+      <ul className="quick-list coll-list" data-no-translate>
         {shown.map((c) => {
           const onGraph = curves.find((x) => x.name === c.name)
           return (
@@ -120,12 +120,21 @@ export default function Collection({ collection, curves, onAdd, onRemove, onUpda
                   }}>Auto-tag</button>
                 )}
               </div>
-              <input
-                type="text" placeholder="note… (EQ used, impressions, etc.)" defaultValue={c.note}
-                onBlur={(e) => onUpdate(c.name, { note: e.target.value })}
-                aria-label={`Note for ${c.name}`}
-                className="coll-note"
-              />
+              <div className="row">
+                <input
+                  type="text" placeholder="note… (EQ used, impressions, etc.)" defaultValue={c.note}
+                  onBlur={(e) => onUpdate(c.name, { note: e.target.value })}
+                  aria-label={`Note for ${c.name}`}
+                  className="coll-note"
+                />
+                <input
+                  type="number" min="0" step="1" placeholder="price" defaultValue={Number.isFinite(c.price) ? c.price : ''}
+                  onBlur={(e) => { const v = e.target.value.trim(); onUpdate(c.name, { price: v === '' || !Number.isFinite(+v) || +v < 0 ? null : +v }) }}
+                  aria-label={`Price of ${c.name}`}
+                  title="What you paid or want to pay — used by 'Rank vs target' (My collection only)"
+                  style={{ width: 70, flex: 'none' }}
+                />
+              </div>
             </li>
           )
         })}
