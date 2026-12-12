@@ -4,11 +4,13 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.4.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.4.1-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 ---
 
 ## 🆕 What's new
+
+**1.4.1** — the CrinEar Protocol Max is now confirmed on real hardware: Push and Pull were verified by reading the filters back from the device, and the Device tab lists it under “Tested on hardware”. No functional changes otherwise.
 
 **1.4.0**
 - **Profiles with auto-switch** — save an EQ with a match text (e.g. your DAC's name). When Windows' default output or a connected dongle matches, IEMunity loads that profile (optionally also writes it to Equalizer APO)
