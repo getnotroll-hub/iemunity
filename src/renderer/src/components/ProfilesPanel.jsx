@@ -50,6 +50,9 @@ export default function ProfilesPanel({ profiles, activeId, autoSwitch, onAutoSw
                 <label className="chk" title="Also write this EQ to Equalizer APO when the profile loads">
                   <input type="checkbox" checked={p.applyApo} onChange={(e) => onUpdate(p.id, { applyApo: e.target.checked })} /> APO
                 </label>
+                <label className="chk" title="Also write this EQ to the connected dongle when the profile loads (the dongle's current EQ is backed up first, and nothing is written if it already holds this EQ)">
+                  <input type="checkbox" checked={p.pushToDevice === true} onChange={(e) => onUpdate(p.id, { pushToDevice: e.target.checked })} /> Dongle
+                </label>
               </div>
             </li>
           ))}

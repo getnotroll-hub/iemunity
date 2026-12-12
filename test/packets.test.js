@@ -4,7 +4,7 @@ import {
   computeIIRFilter, toLEBytes, walkplayFilterPacket, walkplayGainPacket, WALKPLAY_COMMIT,
   ktmBandPackets, ktmPregainPacket, KTM_CLEAR_PACKET, KTM_COMMIT_PACKET,
   moondropFilterPacket, moondropCoeffPacket, moondropPregainPacket, MOONDROP_SAVE_PACKET,
-  fosiFilterPacket, fosiApplyPacket, fosiSelectPacket, fosiCommitPacket, jdsCommand
+  fosiFilterPacket, fosiApplyPacket, fosiSelectPacket, fosiCommitPacket, jdsCommand, verifyReadback, NEUTRAL_FILTER
 } from '../src/renderer/src/devicePackets'
 import { biquadCoeffs } from '../src/renderer/src/dsp'
 
@@ -152,5 +152,30 @@ describe('JDS Labs command text', () => {
     expect(jdsCommand([PK(100, 3, 1.414)], -2)).toBe('SET PEQ 0 PK 100.0 3.0 1.414\nSET PREGAIN -2.0\n')
     expect(jdsCommand([PK(100, 3, 1.414), PK(2500, -1.25, 2, 'HSQ')], 0)).toBe('SET PEQ 0 PK 100.0 3.0 1.414\nSET PEQ 1 HSQ 2500.0 -1.3 2.000\n')
     expect(jdsCommand([], 0)).toBe('')
+  })
+})
+
+describe('read-back verification of a Push', () => {
+  const W = [{ type: 'PK', freq: 1000, gain: 2, q: 1 }, { type: 'LSQ', freq: 90, gain: -1.5, q: 0.7 }]
+  const same = [{ type: 'PK', freq: 1000, gain: 2, q: 1 }, { type: 'LSQ', freq: 90, gain: -1.5, q: 0.7 }]
+  it('accepts identical and rounding-level differences', () => {
+    expect(verifyReadback(W, same)).toEqual([])
+    expect(verifyReadback(W, [{ type: 'PK', freq: 1001, gain: 2.04, q: 1.02 }, { type: 'LSQ', freq: 90, gain: -1.5, q: 0.7 }])).toEqual([])
+  })
+  it('flags a slot that did not take the write (the slot-3 case seen on real hardware)', () => {
+    const after = [same[0], { type: 'PK', freq: 8120, gain: -2.2, q: 2 }]
+    expect(verifyReadback(W, after)).toEqual([1])
+    expect(verifyReadback(W, [same[0]])).toEqual([1]) // slot missing entirely
+    expect(verifyReadback(W, [{ ...same[0], type: 'HSQ' }, same[1]])).toEqual([0])
+  })
+  it('flags leftover ACTIVE filters beyond what was written, but accepts neutral padding', () => {
+    expect(verifyReadback(W, [...same, { type: 'PK', freq: 515, gain: 0.9, q: 1.8 }])).toEqual([2])
+    expect(verifyReadback(W, [...same, { type: 'PK', freq: 1000, gain: 0, q: 1 }, { type: 'PK', freq: 1000, gain: 0.02, q: 1 }])).toEqual([])
+  })
+  it('neutral filter has zero gain and pads a Walkplay packet that does nothing', () => {
+    expect(NEUTRAL_FILTER.gain).toBe(0)
+    const p = walkplayFilterPacket(7, NEUTRAL_FILTER, {}, 101)
+    expect(p.slice(31, 33)).toEqual([0, 0]) // gain 0
+    expect(p[7 + 3]).toBe(0x40) // b0 = 1.0 (identity)
   })
 })

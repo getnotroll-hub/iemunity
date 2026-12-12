@@ -51,6 +51,13 @@ describe('translateString', () => {
     expect(translateString('id', 'Hide Test IEM')).toBe('Sembunyikan Test IEM')
     expect(translateString('ms', 'Filter 3 gain (dB)')).toBe('Gandaan penapis 3 (dB)')
   })
+  it('translates the dongle backup / push-to-dongle messages with the most specific pattern', () => {
+    expect(translateString('ms', 'Pushed 10 filters to Moondrop X (slot 1) — previous dongle EQ backed up')).toBe('10 penapis ditolak ke Moondrop X (slot 1) — EQ dongle sebelumnya telah disandarkan')
+    expect(translateString('zh', 'Dongle updated: 10 filters pushed to Protocol Max (previous EQ backed up)')).toBe('设备已更新：向 Protocol Max 推送了 10 个滤波器（此前的 EQ 已备份）')
+    expect(translateString('id', 'Profile “A” loaded — device “Protocol Max” — checking the dongle…')).toBe('Profil “A” dimuat — device “Protocol Max” — memeriksa dongle…')
+    expect(translateString('ms', 'Dongle backup')).toBe('Sandaran dongle')
+    expect(translateString('ms', 'The dongle already holds this EQ — nothing to push')).toMatch(/sudah mempunyai EQ ini/)
+  })
   it('exact entries win over generic patterns', () => {
     expect(translateString('ms', 'Remove filter')).toBe('Buang penapis')
     expect(translateString('ms', 'Hide sidebar')).toBe('Sembunyi bar sisi')
@@ -76,5 +83,15 @@ describe('UI strings used through t() all have translations', () => {
   it('each t(key) literal exists in the table', () => {
     const missing = [...new Set(keys)].filter((k) => !rows.has(k))
     expect(missing).toEqual([])
+  })
+})
+
+describe('push verification messages', () => {
+  it('are translated', () => {
+    expect(translateString('ms', 'Pushed 10 filters to X — verified by reading it back — previous dongle EQ backed up')).toBe('10 penapis ditolak ke X — disahkan dengan baca semula — EQ dongle sebelumnya disandarkan')
+    expect(translateString('zh', 'Pushed 8 filters to X — verified by reading it back')).toBe('已向 X 推送 8 个滤波器——已回读验证')
+    expect(translateString('id', 'Verifying again (attempt 2)…')).toBe('Memverifikasi lagi (percobaan 2)…')
+    expect(translateString('ms', 'Push NOT verified — slot 3 still differs after 3 attempts. Pull to see what the dongle holds, or try again')).toMatch(/^Push TIDAK disahkan — slot 3/)
+    expect(translateString('ms', 'Pull incomplete — the dongle did not answer for slot 4. Nothing was changed; try again')).toMatch(/slot 4/)
   })
 })

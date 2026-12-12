@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, dialog, session, shell, Tray, Menu, globalShortcut, nativeImage } from 'electron'
-import { join, dirname } from 'path'
+import { join, dirname, basename } from 'path'
 import fs from 'fs'
 import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels } from './parsers'
 
@@ -637,6 +637,51 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
 ipcMain.handle('db-targets', () => loadTargets())
 
 // ── auto-update IPC ──
+// ── Sandaran EQ dongle (userData/device-backups/*.json) — dibuat automatik sebelum setiap Push ──
+const BACKUP_DIR = join(app.getPath('userData'), 'device-backups')
+const BACKUP_KEEP = 60
+ipcMain.handle('device-backup-save', (_e, name, text) => {
+  if (typeof text !== 'string' || text.length > 300000) throw new Error('Invalid backup data')
+  JSON.parse(text) // mesti JSON sah
+  fs.mkdirSync(BACKUP_DIR, { recursive: true })
+  const safe = String(name || 'dongle').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'dongle'
+  const file = `${safe}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
+  fs.writeFileSync(join(BACKUP_DIR, file), text, 'utf-8')
+  // simpan 60 terbaru sahaja
+  try {
+    const all = fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.json')).map((f) => ({ f, t: fs.statSync(join(BACKUP_DIR, f)).mtimeMs })).sort((a, b) => b.t - a.t)
+    for (const old of all.slice(BACKUP_KEEP)) fs.rmSync(join(BACKUP_DIR, old.f))
+  } catch (e) {
+    logWarn('device-backup prune', e)
+  }
+  return { file }
+})
+ipcMain.handle('device-backup-list', () => {
+  if (!fs.existsSync(BACKUP_DIR)) return []
+  const out = []
+  for (const f of fs.readdirSync(BACKUP_DIR)) {
+    if (!f.endsWith('.json')) continue
+    try {
+      const j = JSON.parse(fs.readFileSync(join(BACKUP_DIR, f), 'utf-8'))
+      out.push({ file: f, model: String(j.model || ''), savedAt: String(j.savedAt || ''), count: Array.isArray(j.filters) ? j.filters.length : 0, reason: String(j.reason || '') })
+    } catch (e) {
+      logWarn(`device-backup unreadable ${f}`, e)
+    }
+  }
+  return out.sort((a, b) => (a.savedAt < b.savedAt ? 1 : -1)).slice(0, 30)
+})
+ipcMain.handle('device-backup-read', (_e, file) => {
+  const base = basename(String(file || ''))
+  if (!/^[\w.-]+\.json$/.test(base)) throw new Error('Invalid backup name') // cegah laluan seperti ..\..\
+  return fs.readFileSync(join(BACKUP_DIR, base), 'utf-8')
+})
+ipcMain.handle('device-backup-folder', async () => {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true })
+  const err = await shell.openPath(BACKUP_DIR)
+  if (err) throw new Error(err)
+  return BACKUP_DIR
+})
+
 ipcMain.handle('app-info', () => ({ version: app.getVersion(), portable: IS_PORTABLE, packaged: app.isPackaged, platform: process.platform, logFile: LOG_FILE }))
 
 ipcMain.handle('open-releases', () => { shell.openExternal(RELEASES_URL); return true })

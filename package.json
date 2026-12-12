@@ -1,6 +1,6 @@
 {
   "name": "iemunity",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "IEMunity — Frequency response comparison & device PEQ tool for IEMs and headphones — 10,000+ measurements, AutoEQ, hardware DSP control",
   "main": "out/main/index.js",
   "author": "nashr",

@@ -2,6 +2,22 @@
 // byte-demi-byte tanpa perkakasan. Kandungannya ialah SALINAN TEPAT logik yang dulu terbenam dalam komponen (jangan ubah
 // tanpa menyemak ujian di test/packets.test.js). Protokol ini diport daripada projek devicePEQ (Pragmatic Audio).
 
+// Filter neutral (gandaan 0) untuk mengisi slot yang tak digunakan. Peranti tanpa paket "bilangan filter" (WalkPlay) KEKALKAN
+// filter lama pada slot yang tak ditulis — tanpa pengisian ini, Push 8 filter ke peranti yang tadinya ada 10 meninggalkan 2 filter lama aktif.
+export const NEUTRAL_FILTER = { type: 'PK', freq: 1000, gain: 0, q: 1 }
+
+// Banding apa yang dikehendaki (`want`) dengan apa yang dibaca semula dari peranti (`after`). Pulangkan indeks slot yang SALAH:
+// tidak sepadan dalam toleransi pembundaran peranti, atau (selepas senarai want) masih ada filter aktif yang tertinggal.
+export function verifyReadback(want, after, tol = { freq: 1, gain: 0.06, q: 0.03 }) {
+  const bad = []
+  want.forEach((w, i) => {
+    const a = after[i]
+    if (!a || a.type !== w.type || Math.abs(a.freq - w.freq) > tol.freq || Math.abs(a.gain - w.gain) > tol.gain || Math.abs(a.q - w.q) > tol.q) bad.push(i)
+  })
+  for (let i = want.length; i < after.length; i++) if (Math.abs(after[i].gain) > 0.05) bad.push(i)
+  return bad
+}
+
 // ── FiiO / JadeAudio / CrinEar ──
 export const FIIO = {
   FILTER_COUNT: 0x18,

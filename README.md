@@ -4,11 +4,17 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.4.1-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.4.2-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 ---
 
 ## 🆕 What's new
+
+**1.4.2**
+- **Dongle backup & restore** — the dongle's EQ is backed up automatically before every Push (Device tab → Dongle backup); restore from the list, or back up to / restore from a file
+- **Profiles can push to the dongle** — tick *Dongle* on a profile: loading it also writes it to the connected dongle (after a backup, and skipped when the dongle already holds that EQ). With auto-switch this happens when the dongle is connected
+- **Push is verified** — after writing, the app reads the dongle back (up to 3 attempts) and tells you if a slot still differs
+- **Fixes found on a real Protocol Max**: Push left slots it did not write active (WalkPlay has no filter-count packet), so unused slots are now padded with neutral filters; Pull could silently return fewer filters when a reply was lost and shift the rest (it now re-requests, or refuses a partial result); two dongle operations could interleave (a real lock now serialises them)
 
 **1.4.1** — the CrinEar Protocol Max is now confirmed on real hardware: Push and Pull were verified by reading the filters back from the device, and the Device tab lists it under “Tested on hardware”. No functional changes otherwise.
 

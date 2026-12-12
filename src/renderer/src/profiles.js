@@ -22,6 +22,7 @@ export function normalizeProfile(p) {
     preamp: Number.isFinite(+p.preamp) ? +p.preamp : 0,
     curveName: typeof p.curveName === 'string' ? p.curveName : '',
     applyApo: p.applyApo === true,
+    pushToDevice: p.pushToDevice === true, // tulis juga ke dongle yang disambungkan bila profil dimuatkan
     savedAt: typeof p.savedAt === 'string' ? p.savedAt : new Date().toISOString()
   }
 }

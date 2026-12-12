@@ -11,6 +11,10 @@ import ToolsTab from './components/ToolsTab'
 import CurveTable, { rigLabel } from './components/CurveTable'
 import DeviceSync from './components/DeviceSync'
 import DeviceCapabilities from './components/DeviceCapabilities'
+import DeviceBackups from './components/DeviceBackups'
+import { HANDLER_CAPS } from './deviceStatus'
+import { makeBackup, parseBackup, backupFileName } from './deviceBackup'
+import { usePersisted } from './hooks/usePersisted'
 import { parseData } from './data'
 import { filterChainDb, calcPreamp, interpolate, TARGET_CTRL_FREQS, denseFromControlPoints, eqToEqualizerApo } from './dsp'
 import { makeT, installDomTranslator, HTML_LANG, LANGS } from './i18n'
@@ -33,7 +37,7 @@ const COLORS = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#9575cd', '#4db6ac'
 const nextColor = (cs) => COLORS.find((c) => !cs.some((x) => x.color === c)) || COLORS[cs.length % COLORS.length]
 
 // kunci localStorage yang disandarkan; nilai teks biasa (bukan JSON) disenaraikan berasingan
-const LIBRARY_KEYS = ['favs', 'recents', 'eqPresets', 'customTargets', 'collection', 'hearingProfile', 'savedSims', 'workspaces', 'profiles', 'rigComp', 'autoSwitch', 'blindHistory', 'theme', 'accent', 'lang', 'sidebarWidth']
+const LIBRARY_KEYS = ['favs', 'recents', 'eqPresets', 'customTargets', 'collection', 'hearingProfile', 'savedSims', 'workspaces', 'profiles', 'rigComp', 'autoSwitch', 'deviceAutoBackup', 'blindHistory', 'theme', 'accent', 'lang', 'sidebarWidth']
 const PLAIN_KEYS = ['theme', 'accent', 'lang', 'sidebarWidth']
 
 export default function App() {
@@ -67,6 +71,9 @@ export default function App() {
   const [diffOn, setDiffOn] = useState(false)
   const [deviceConstraints, setDeviceConstraints] = useState(null)
   const devicePushRef = useRef(null)
+  const devicePullRef = useRef(null)
+  const [autoBackup, setAutoBackup] = usePersisted('deviceAutoBackup', true)
+  const [backupTick, setBackupTick] = useState(0)
   const [deviceConnected, setDeviceConnected] = useState(false)
   const [deviceSnap, setDeviceSnap] = useState(null) // { kind: 'pulled'|'pushed', model, filters, preamp, at }
   const [unitVariance, setUnitVariance] = useState(false)
@@ -805,17 +812,71 @@ export default function App() {
       return e.message
     }
   }
+  // Tolak ke dongle SELEPAS render yang membawa EQ baharu (push() di DevicePanel membaca prop `filters` terkini).
+  const pendingPush = useRef(null)
+  const [pushTick, setPushTick] = useState(0)
+  const requestPush = (opts) => { pendingPush.current = opts; setPushTick((n) => n + 1) }
+  useEffect(() => {
+    if (!pendingPush.current) return
+    const opts = pendingPush.current
+    pendingPush.current = null
+    devicePushRef.current?.(opts)
+  }, [pushTick])
+
   const applyProfile = async (p, ctx) => {
     const tgt = p.curveName && curvesRef.current.some((c) => c.name === p.curveName) ? p.curveName : undefined
     onFiltersChange(p.filters.map((f) => ({ ...f })), p.preamp, tgt, null, { absolutePreamp: true })
     setActiveProfileId(p.id)
     const via = ctx && ctx.matchedBy ? ` — device “${ctx.matchedBy}”` : ''
+    let msg
     if (p.applyApo && window.api?.apoApply) {
       const err = await applyApoText(p.filters, p.preamp)
-      setStatus(err ? `Profile “${p.name}” loaded${via}, but Equalizer APO failed: ${err}` : `Profile “${p.name}” loaded${via} and applied to Equalizer APO`)
+      msg = err ? `Profile “${p.name}” loaded${via}, but Equalizer APO failed: ${err}` : `Profile “${p.name}” loaded${via} and applied to Equalizer APO`
     } else {
-      setStatus(`Profile “${p.name}” loaded${via}`)
+      msg = `Profile “${p.name}” loaded${via}`
     }
+    if (p.pushToDevice) {
+      if (deviceConnected) {
+        // automatik = tiada dialog; langkau jika dongle sudah ada EQ ini; sandaran dibuat dahulu (hasil dilapor melalui onNotify)
+        requestPush({ automatic: true, skipIfSame: true })
+        msg += ' — checking the dongle…'
+      } else {
+        msg += ' (dongle not connected, so it was not pushed)'
+      }
+    }
+    setStatus(msg)
+  }
+
+  // ── Sandaran / pulihan EQ dongle ──
+  const backupDeviceToFile = async () => {
+    const got = await devicePullRef.current?.()
+    if (!got) { setStatus('Could not read the dongle’s EQ (it may be empty, or this dongle cannot be read back)'); return }
+    const b = makeBackup({ model: deviceModel, productName: deviceConstraints?.productName, vendorId: deviceConstraints?.vendorId, productId: deviceConstraints?.productId, filters: got, preamp: calcPreamp(got), reason: 'manual' })
+    const ok = await window.api.saveText(backupFileName(deviceModel), JSON.stringify(b, null, 2))
+    if (ok) setStatus(`Dongle EQ saved to file (${got.length} filters)`)
+  }
+  const restoreFromText = (text) => {
+    let r
+    try { r = parseBackup(text) } catch (e) { setStatus(`Restore failed: ${e.message}`); return }
+    const load = () => onFiltersChange(r.filters.map((f) => ({ ...f })), r.preamp, undefined, null, { absolutePreamp: true })
+    if (!deviceConnected) {
+      load()
+      setStatus(`Backup loaded into the editor (${r.filters.length} filters) — connect the dongle, then Push to write it`)
+      return
+    }
+    const other = r.model && deviceModel && r.model !== deviceModel
+    if (!window.confirm(`Write ${r.filters.length} filters${r.savedAt ? ` (saved ${new Date(r.savedAt).toLocaleString()})` : ''} to the connected dongle (${deviceModel})?\n\nThis overwrites the EQ currently stored on it${autoBackup ? ' (it is backed up first)' : ''}.${other ? `\n\nWARNING: this backup was made on a different model (${r.model}).` : ''}`)) return
+    load()
+    requestPush({ restore: true })
+  }
+  const restoreFromFile = async () => {
+    try {
+      const raw = await window.api.loadPreset()
+      if (raw) restoreFromText(raw)
+    } catch (e) { setStatus(`Restore failed: ${e.message}`) }
+  }
+  const restoreEntry = async (b) => {
+    try { restoreFromText(await window.api.deviceBackupRead(b.file)) } catch (e) { setStatus(`Restore failed: ${e.message}`) }
   }
   const saveProfile = (name, match) => {
     const n = lib.addProfile({ name, match, filters: eqFilters, preamp: eqPreamp, curveName: eqForCurve, applyApo: false })
@@ -825,7 +886,7 @@ export default function App() {
     profiles: lib.profiles,
     enabled: lib.autoSwitch,
     output: dev.output,
-    devices: [...dev.hid, deviceModel].filter(Boolean),
+    devices: [...dev.hid, deviceModel, deviceConstraints?.productName].filter(Boolean),
     onMatch: (p, ctx) => applyProfile(p, ctx)
   })
 
@@ -966,6 +1027,10 @@ export default function App() {
             preamp={eqPreamp}
             onConstraintsChange={(c) => { setDeviceConstraints(c); setDeviceConnected(!!c); if (!c) setDeviceSnap(null) }}
             onRegisterPush={(fn) => { devicePushRef.current = fn }}
+            onRegisterPull={(fn) => { devicePullRef.current = fn }}
+            onNotify={setStatus}
+            onBackupSaved={() => setBackupTick((n) => n + 1)}
+            autoBackup={autoBackup}
             onPushed={(p) => setDeviceSnap({ kind: 'pushed', model: p.model, filters: p.filters, preamp: p.preamp, at: Date.now() })}
             onFiltersFromDevice={(f) => {
               const pa = calcPreamp(f)
@@ -988,6 +1053,15 @@ export default function App() {
               }}
             />
           )}
+          <DeviceBackups
+            canRead={deviceConnected && !!(HANDLER_CAPS[deviceConstraints?.handler] || {}).pull && !deviceConstraints?.serial}
+            autoBackup={autoBackup}
+            onAutoBackup={setAutoBackup}
+            tick={backupTick}
+            onBackupToFile={backupDeviceToFile}
+            onRestoreFromFile={restoreFromFile}
+            onRestoreEntry={restoreEntry}
+          />
           <DeviceCapabilities />
         </div>
         <div role="tabpanel" id="panel-tools" aria-labelledby="tab-tools" className={activeTab === 'tools' ? 'tabpanel' : 'tabpanel hidden'}>
