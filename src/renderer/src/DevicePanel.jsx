@@ -1,94 +1,21 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { HID_DEVICE_CONFIG, SERIAL_DEVICE_CONFIG, matchHidDevice, resolveConstraints } from './deviceConfig'
+import { warn } from './log'
+import {
+  FIIO, fiioParseGain, NUM_TO_TYPE, WP, WP_NUM_TYPE, KTM, MD,
+  fiioGlobalGainPacket, fiioCountPacket, fiioFilterPacket, fiioSavePacket,
+  walkplayFilterPacket, walkplayGainPacket, WALKPLAY_COMMIT,
+  KTM_CLEAR_PACKET, KTM_COMMIT_PACKET, ktmBandPackets, ktmPregainPacket,
+  moondropFilterPacket, moondropCoeffPacket, moondropPregainPacket, MOONDROP_SAVE_PACKET,
+  fosiFilterPacket, fosiSelectPacket, fosiApplyPacket, fosiCommitPacket, jdsCommand
+} from './devicePackets'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // ── WalkPlay device extras: DAC filter, gain mode, work mode, mic gain, balance ──
 
-// FiiO HID protocol (from Pragmatic Audio devicePEQ)
-const FIIO = {
-  FILTER_COUNT: 0x18,
-  GLOBAL_GAIN: 0x17,
-  FILTER_PARAMS: 0x15,
-  PRESET_SWITCH: 0x16,
-  SAVE: 0x19,
-  SAVE_V2: 0x21,
-  SET_H1: 0xaa, SET_H2: 0x0a,
-  GET_H1: 0xbb, GET_H2: 0x0b,
-  END: 0xee
-}
-
-function fiioGainBytes(gain) {
-  let t = Math.round(gain * 10)
-  if (t < 0) t = (Math.abs(t) ^ 65535) + 1
-  return [(t >> 8) & 0xff, t & 0xff]
-}
-
-function fiioParseGain(lo, hi) {
-  let r = (lo << 8) | hi
-  return r & 0x8000 ? -(((r ^ 0xffff) + 1) / 10) : r / 10
-}
-
-function splitBE(value) {
-  return [(value >> 8) & 0xff, value & 0xff]
-}
-
-const TYPE_TO_NUM = { PK: 0, LSQ: 1, HSQ: 2 }
-const NUM_TO_TYPE = { 0: 'PK', 1: 'LSQ', 2: 'HSQ' }
-
-// WalkPlay protocol (CrinEar Protocol Max, Moondrop/Tanchjim DSP, dll.)
-const WP = {
-  REPORT_ID: 0x4b,
-  READ: 0x80,
-  WRITE: 0x01,
-  END: 0x00,
-  CMD: {
-    FLASH_EQ: 0x01,
-    MIC_GAIN: 0x02,
-    GLOBAL_GAIN: 0x03,
-    PEQ_VALUES: 0x09,
-    TEMP_WRITE: 0x0a,
-    VERSION: 0x0c,
-    DAC_FILTER: 0x11,
-    DAC_BALANCE: 0x16,
-    GAIN_MODE: 0x19,
-    DAC_WORK_MODE: 0x1d
-  }
-}
-
-// IIR coefficients @ 96kHz (WalkPlay DSP)
-function computeIIRFilter(freq, gain, q) {
-  const bArr = new Array(20).fill(0)
-  const sqrt = Math.sqrt(Math.pow(10, gain / 20))
-  const d3 = (freq * 6.283185307179586) / 96000
-  const sin = Math.sin(d3) / (2 * q)
-  const d4 = sin * sqrt
-  const d5 = sin / sqrt
-  const d6 = d5 + 1
-  const a = [1, (Math.cos(d3) * -2) / d6, (1 - d5) / d6]
-  const b = [(d4 + 1) / d6, (Math.cos(d3) * -2) / d6, (1 - d4) / d6]
-  const qa = a.map((d) => Math.round(d * 1073741824))
-  const qb = b.map((d) => Math.round(d * 1073741824))
-  const q5 = [qb[0], qb[1], qb[2], -qa[1], -qa[2]]
-  let index = 0
-  for (const value of q5) {
-    bArr[index] = value & 0xff
-    bArr[index + 1] = (value >> 8) & 0xff
-    bArr[index + 2] = (value >> 16) & 0xff
-    bArr[index + 3] = (value >> 24) & 0xff
-    index += 4
-  }
-  return bArr
-}
-
-function toLEBytes(value, length) {
-  const arr = []
-  for (let i = 0; i < length; i++) arr.push((value >> (8 * i)) & 0xff)
-  return arr
-}
-
-const WP_TYPE_NUM = { PK: 2, LSQ: 1, HSQ: 3, LP: 4, HP: 5 }
-const WP_NUM_TYPE = { 1: 'LSQ', 2: 'PK', 3: 'HSQ', 4: 'LP', 5: 'HP' }
+// Pembina paket protokol (FiiO, WalkPlay, KT Micro, Moondrop, Fosi, JDS) ada dalam devicePackets.js — fungsi tulen yang diuji
+// byte-demi-byte (test/packets.test.js). Komponen ini hanya mengurus sambungan, urutan hantaran dan status.
 
 // ── Device info dashboard: firmware, battery, active filter, gain mode ──
 function DeviceInfoPanel({ device, handler, model }) {
@@ -298,7 +225,7 @@ function WalkplayExtras({ device, onLog }) {
   )
 }
 
-export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onConstraintsChange, onRegisterPush }) {
+export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onConstraintsChange, onRegisterPush, onPushed }) {
   const [connected, setConnected] = useState(null)
   const [status, setStatus] = useState('')
   const [slot, setSlot] = useState(-1)
@@ -427,7 +354,9 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
         d.rawDevice.oninputreport = null
         await d.rawDevice.close()
       }
-    } catch (_) {}
+    } catch (e) {
+      warn('device disconnect', e) // peranti mungkin sudah dicabut; sambungan tetap dilepaskan di bawah
+    }
     devRef.current = null
     setConnected(null)
     if (onConstraintsChange) onConstraintsChange(null)
@@ -447,33 +376,22 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       const n = Math.min(activeFilters.length, d.constraints?.maxFilters ?? 10)
 
       // global gain: maxGain + preamp (device auto-cuts headroom)
-      const globalGain = Math.round((maxGain + (preamp || 0)) * 10)
-      const [gLo, gHi] = [(globalGain & 0xff), (globalGain >> 8) & 0xff]
-      await sendReport(device, reportId, [FIIO.SET_H1, FIIO.SET_H2, 0, 0, FIIO.GLOBAL_GAIN, 2, gLo, gHi, 0, FIIO.END])
+      await sendReport(device, reportId, fiioGlobalGainPacket(maxGain, preamp))
       await sleep(100)
 
       // filter count
-      await sendReport(device, reportId, [FIIO.SET_H1, FIIO.SET_H2, 0, 0, FIIO.FILTER_COUNT, 1, n, 0, FIIO.END])
+      await sendReport(device, reportId, fiioCountPacket(n))
       await sleep(100)
 
       // each filter
       for (let i = 0; i < n; i++) {
-        const f = activeFilters[i]
-        const [fHi, fLo] = splitBE(Math.round(f.freq))
-        const [gnHi, gnLo] = fiioGainBytes(f.gain)
-        const [qHi, qLo] = splitBE(Math.round(f.q * 100))
-        await sendReport(device, reportId, [
-          FIIO.SET_H1, FIIO.SET_H2, 0, 0, FIIO.FILTER_PARAMS, 8,
-          i, gnHi, gnLo, fHi, fLo, qHi, qLo,
-          TYPE_TO_NUM[f.type] ?? 0, 0, FIIO.END
-        ])
+        await sendReport(device, reportId, fiioFilterPacket(i, activeFilters[i]))
         await sleep(50)
       }
       await sleep(100)
 
       // save
-      const saveCmd = mc.saveCommandId || FIIO.SAVE
-      await sendReport(device, reportId, [FIIO.SET_H1, FIIO.SET_H2, 0, 0, saveCmd, 1, slot, 0, FIIO.END])
+      await sendReport(device, reportId, fiioSavePacket(mc.saveCommandId, slot))
       setStatus(`Pushed ${n} filters to ${d.model} (slot ${slot})`)
       if (mc.disconnectOnSave) {
         await sleep(500)
@@ -566,8 +484,15 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
     }
     try {
       await fn()
-      return !pushFailedRef.current
+      const ok = !pushFailedRef.current
+      if (ok && onPushed) {
+        // apa yang SEBENARNYA dihantar: filter aktif dipotong kepada had peranti — dipakai untuk status sinkron
+        onPushed({ model: d.model, filters: filters.filter((f) => f.enabled !== false).slice(0, d.constraints?.maxFilters ?? 10), preamp: preamp || 0 })
+      }
+      return ok
     } catch (e) {
+      warn('device push', e)
+      setStatus(`Push failed: ${e.message}`)
       return false
     }
   }
@@ -610,8 +535,6 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
   }
 
   // ── KT Micro protocol (Moondrop CDSP, Tanchjim DSP, KiwiEars) ──
-  const KTM = { REPORT_ID: 0x4b, READ: 0x52, WRITE: 0x57, COMMIT: 0x53, CLEAR: 0x43 }
-
   const ktmWaitResponse = (device, reg, cmd, timeoutMs = 1000) => {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { responseWaiter.current = null; reject(new Error('KT Micro timeout')) }, timeoutMs)
@@ -643,31 +566,24 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       // clear first
       responseWaiter.current = null
       const clearP = ktmWaitResponse(device, 0, KTM.CLEAR)
-      await sendReport(device, KTM.REPORT_ID, [0, 0, 0, 0, KTM.CLEAR, 0, 0, 0, 0, 0])
-      await clearP.catch(() => {})
+      await sendReport(device, KTM.REPORT_ID, KTM_CLEAR_PACKET)
+      await clearP.catch((e) => warn('ktmicro clear (no reply)', e)) // sesetengah firmware tak membalas arahan clear
       await sleep(200)
 
       for (let i = 0; i < maxF; i++) {
         const f = active[i] || { freq: 100, gain: 0, q: 1, type: 'PK' }
         const { g, q } = ktmBandRegs(mc, i)
-        let freq = f.freq
-        if (mc.compensate2X) freq = Math.round(f.freq / 2)
-        const gain = Math.round(f.gain * 10)
-        const gEnc = gain < 0 ? gain + 0x10000 : gain
-        const qEnc = Math.round(f.q * 1000)
-        const typeVal = f.type === 'LSQ' ? 3 : f.type === 'HSQ' ? 4 : 0
-        await sendReport(device, KTM.REPORT_ID, [g, 0, 0, 0, KTM.WRITE, 0, gEnc & 0xff, (gEnc >> 8) & 0xff, freq & 0xff, (freq >> 8) & 0xff])
-        await sendReport(device, KTM.REPORT_ID, [q, 0, 0, 0, KTM.WRITE, 0, qEnc & 0xff, (qEnc >> 8) & 0xff, typeVal, 0])
+        const [gainPacket, qPacket] = ktmBandPackets(g, q, f, mc.compensate2X)
+        await sendReport(device, KTM.REPORT_ID, gainPacket)
+        await sendReport(device, KTM.REPORT_ID, qPacket)
         await sleep(30)
       }
 
       if (mc.deviceHandlesPregain === false) {
-        let pv = Math.round(preamp || 0)
-        if (pv < 0) pv = pv & 0xff
-        await sendReport(device, KTM.REPORT_ID, [0x66, 0, 0, 0, KTM.WRITE, 0, pv, 0, 0, 0])
+        await sendReport(device, KTM.REPORT_ID, ktmPregainPacket(preamp))
       }
 
-      await sendReport(device, KTM.REPORT_ID, [0, 0, 0, 0, KTM.COMMIT, 0, 0, 0, 0, 0])
+      await sendReport(device, KTM.REPORT_ID, KTM_COMMIT_PACKET)
       await sleep(1000)
       setStatus(`Pushed ${active.length} filters to ${d.model}`)
       if (mc.disconnectOnSave) await sleep(300)
@@ -713,8 +629,6 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
   }
 
   // ── Moondrop protocol (Rays, Marigold, FreeDSP, Moonriver...) ──
-  const MD = { WRITE: 0x01, READ: 0x80, UPDATE_EQ: 0x09, COEFF_TO_REG: 0x0a, SAVE: 0x01, PRE_GAIN: 0x23 }
-
   const pushMoondrop = async () => {
     const d = devRef.current
     setBusy(true)
@@ -726,34 +640,19 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
 
       for (let i = 0; i < maxF; i++) {
         const f = active[i] || { freq: 100, gain: 0, q: 1, type: 'PK' }
-        const bArr = computeIIRFilter(f.freq, f.gain, f.q)
-        const gainEnc = Math.round(f.gain * 256)
-        const gainV = gainEnc < 0 ? gainEnc + 0x10000 : gainEnc
-        const qEnc = Math.round(f.q * 256)
-        const packet = [
-          MD.WRITE, 0x09, 0x18, 0x00, i, 0x00, 0x00,
-          ...bArr,
-          f.freq & 0xff, (f.freq >> 8) & 0xff,
-          qEnc & 0xff, (qEnc >> 8) & 0xff,
-          gainV & 0xff, (gainV >> 8) & 0xff,
-          f.type === 'LSQ' ? 1 : f.type === 'HSQ' ? 3 : 2,
-          0x00, 0x07
-        ]
-        await sendReport(device, WP.REPORT_ID, packet)
+        await sendReport(device, WP.REPORT_ID, moondropFilterPacket(i, f))
         await sleep(20)
         // coeff-to-reg enable
-        await sendReport(device, WP.REPORT_ID, [MD.WRITE, MD.COEFF_TO_REG, i, 0x00, 0xff, 0xff, 0xff])
+        await sendReport(device, WP.REPORT_ID, moondropCoeffPacket(i))
         await sleep(20)
       }
 
       if (mc.deviceHandlesPregain === false) {
-        const pv = Math.round((preamp || 0) * 256)
-        const enc = pv < 0 ? pv + 0x10000 : pv
-        await sendReport(device, WP.REPORT_ID, [MD.WRITE, MD.PRE_GAIN, 0x00, enc & 0xff, (enc >> 8) & 0xff])
+        await sendReport(device, WP.REPORT_ID, moondropPregainPacket(preamp))
         await sleep(50)
       }
 
-      await sendReport(device, WP.REPORT_ID, [MD.WRITE, MD.SAVE])
+      await sendReport(device, WP.REPORT_ID, MOONDROP_SAVE_PACKET)
       setStatus(`Pushed ${active.length} filters to ${d.model}`)
     } catch (e) {
       pushFailedRef.current = true
@@ -811,29 +710,33 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       const maxF = d.constraints?.maxFilters ?? 10
       const active = filters.filter((f) => f.enabled !== false).slice(0, maxF)
       const slotId = slot >= 0 ? slot : 7
-      const f32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setFloat32(0, v, true); return [...b] }
-      const typeVal = (t) => (t === 'LSQ' ? 1 : t === 'HSQ' ? 3 : 2)
 
-      await device.receiveFeatureReport(0x91).catch(() => {})
+      await device.receiveFeatureReport(0x91).catch((e) => warn('fosi receiveFeatureReport 0x91', e))
       await sleep(50)
-      await device.sendFeatureReport(1, new Uint8Array([0x77, 0x8a, slotId, 0, 0]))
+      await device.sendFeatureReport(1, new Uint8Array(fosiSelectPacket(slotId)))
       await sleep(30)
 
       for (let i = 0; i < maxF; i++) {
         const f = active[i] || { freq: 1000, gain: 0, q: 1, type: 'PK' }
-        const packet = [0x77, 0x8d, slotId, i, typeVal(f.type), ...f32(f.freq), ...f32(f.q), ...f32(0), ...f32(f.gain)]
-        const padded = [...packet, ...new Array(63 - packet.length).fill(0)]
-        await device.sendFeatureReport(1, new Uint8Array(padded)).catch(async () => {
+        const padded = fosiFilterPacket(slotId, i, f)
+        await device.sendFeatureReport(1, new Uint8Array(padded)).catch(async (e) => {
+          warn('fosi sendFeatureReport failed — retrying as an output report', e)
           await sendReport(device, 1, padded)
         })
         await sleep(20)
-        await sendReport(device, 1, [0x77, 0x8e, slotId, i, ...new Array(59).fill(0)])
+        await sendReport(device, 1, fosiApplyPacket(slotId, i))
         await sleep(20)
       }
 
-      await device.sendFeatureReport(1, new Uint8Array([0x77, 0x92, slotId, 0, 0])).catch(() => {})
+      // Laporan komit terakhir: dulu kegagalan ditelan senyap dan push dilaporkan berjaya walaupun EQ mungkin tak kekal.
+      // Kekal tak-fatal (sesetengah firmware menolak laporan ini tetapi berfungsi) tetapi beritahu pengguna.
+      let commitNote = ''
+      await device.sendFeatureReport(1, new Uint8Array(fosiCommitPacket(slotId))).catch((e) => {
+        warn('fosi commit report', e)
+        commitNote = ' — the final commit report was not acknowledged; check that the EQ is active on the device'
+      })
       await sleep(50)
-      setStatus(`Pushed ${active.length} filters to ${d.model} (slot ${slotId})`)
+      setStatus(`Pushed ${active.length} filters to ${d.model} (slot ${slotId})${commitNote}`)
     } catch (e) {
       pushFailedRef.current = true
       setStatus(`Fosi push failed: ${e.message}`)
@@ -858,40 +761,23 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       const defaultSlot = mc.firstWritableEQSlot ?? 101
 
       for (let i = 0; i < n; i++) {
-        const f = active[i]
-        const bArr = computeIIRFilter(f.freq, f.gain, f.q)
-        const packet = [
-          WP.WRITE, WP.CMD.PEQ_VALUES, 0x18, 0x00, i, 0x00, 0x00,
-          ...bArr,
-          ...toLEBytes(Math.round(f.freq), 2),
-          ...toLEBytes(Math.round(f.q * 256), 2),
-          ...toLEBytes(Math.round(f.gain * 256), 2),
-          WP_TYPE_NUM[f.type] ?? 2,
-          0x00,
-          mc.defaultIndex !== undefined ? mc.defaultIndex : defaultSlot,
-          WP.END
-        ]
-        await sendReport(device, WP.REPORT_ID, packet)
+        await sendReport(device, WP.REPORT_ID, walkplayFilterPacket(i, active[i], mc, defaultSlot))
         await sleep(20)
       }
       await sleep(100)
 
       // preamp via global gain register (only if device doesn't handle pregain itself)
       if (mc.deviceHandlesPregain === false) {
-        const buffer = mc.globalGainBuffer ?? null
-        const gainToWrite = buffer !== null ? Math.min(0, (preamp || 0) - buffer) : (preamp || 0)
-        await sendReport(device, WP.REPORT_ID, [WP.WRITE, WP.CMD.GLOBAL_GAIN, 0x02, 0x00, Math.round(gainToWrite)])
+        await sendReport(device, WP.REPORT_ID, walkplayGainPacket(preamp, mc.globalGainBuffer ?? null))
         await sleep(50)
       }
 
-      // commit sequence (WalkPlay app order)
-      await sendReport(device, WP.REPORT_ID, [WP.WRITE, 0x05, WP.END])
-      await sleep(20)
-      await sendReport(device, WP.REPORT_ID, [WP.WRITE, 0x17, WP.END])
-      await sleep(20)
-      await sendReport(device, WP.REPORT_ID, [WP.WRITE, WP.CMD.TEMP_WRITE, 0x04, 0x00, 0x00, 0xff, 0xff, WP.END])
-      await sleep(50)
-      await sendReport(device, WP.REPORT_ID, [WP.WRITE, WP.CMD.FLASH_EQ, WP.END])
+      // commit sequence (WalkPlay app order) — jeda 20/20/50 ms antara paket
+      const COMMIT_DELAYS = [20, 20, 50, 0]
+      for (let k = 0; k < WALKPLAY_COMMIT.length; k++) {
+        await sendReport(device, WP.REPORT_ID, WALKPLAY_COMMIT[k])
+        if (COMMIT_DELAYS[k]) await sleep(COMMIT_DELAYS[k])
+      }
 
       setStatus(`Pushed ${n} filters to ${d.model} (SchemeNo${mc.schemeNo ?? '?'})`)
     } catch (e) {
@@ -955,13 +841,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       const active = filters.filter((f) => f.enabled !== false).slice(0, d.constraints?.maxFilters ?? 10)
       const n = active.length
       // Element IV: text protocol "SET PEQ i type freq gain q\n"
-      let cmd = ''
-      for (let i = 0; i < n; i++) {
-        const f = active[i]
-        cmd += `SET PEQ ${i} ${f.type} ${f.freq.toFixed(1)} ${f.gain.toFixed(1)} ${f.q.toFixed(3)}\n`
-      }
-      if (preamp) cmd += `SET PREGAIN ${preamp.toFixed(1)}\n`
-      await writer.write(new TextEncoder().encode(cmd))
+      await writer.write(new TextEncoder().encode(jdsCommand(active, preamp)))
       setStatus(`Pushed ${n} filters to ${d.model}`)
     } catch (e) {
       pushFailedRef.current = true

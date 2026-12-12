@@ -88,7 +88,7 @@ export const fiioUsbHID = (function () {
       }
       await new Promise(resolve => setTimeout(resolve, 100)); // Added 100ms delay
 
-      saveToDevice(device, slot, reportId, deviceDetails.modelConfig.saveCommandId);
+      await saveToDevice(device, slot, reportId, deviceDetails.modelConfig.saveCommandId);
 
       console.log("PEQ filters pushed successfully.");
 
@@ -325,12 +325,14 @@ function getPresetPeq(device, reportId) {
   device.sendReport(reportId, data);
 }
 
-function saveToDevice(device, slotId, reportId, customSaveCommandId) {
+// async + await: dulu `device.sendReport` tak di-await, jadi kegagalan simpan (peranti dicabut / ralat HID) menjadi
+// unhandled rejection sementara push dilaporkan "berjaya" — filter tak kekal pada peranti.
+async function saveToDevice(device, slotId, reportId, customSaveCommandId) {
   const saveCmd = customSaveCommandId || PEQ_SAVE_TO_DEVICE;
   const packet = [SET_HEADER1, SET_HEADER2, 0, 0, saveCmd, 1, slotId, 0, END_HEADERS];
   const data = new Uint8Array(packet);
   console.log(`USB Device PEQ: saveToDevice() using command ${saveCmd}, reportId ${reportId} for slot ${slotId}`, data);
-  device.sendReport(reportId, data);
+  await device.sendReport(reportId, data);
 }
 
 function handlePeqCounter(data, device, reportId) {

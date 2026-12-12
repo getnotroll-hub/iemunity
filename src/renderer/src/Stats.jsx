@@ -187,6 +187,30 @@ export function deviationByBand(points, targetPoints) {
   })
 }
 
+// Ringkasan bahasa biasa: 12 band deviasi → 5 kawasan + frasa. BUKAN rating keutamaan (model in-ear tak dilaksanakan) —
+// hanya "di mana dan berapa jauh" lengkung menyimpang dari sasaran, supaya heatmap mudah difahami sepintas lalu.
+const REGIONS = [
+  { name: 'Bass', from: 0, to: 3, plus: 'extra bass', minus: 'light bass' },
+  { name: 'Low-mids', from: 4, to: 5, plus: 'warm / thick lower mids', minus: 'thin lower mids' },
+  { name: 'Mids', from: 6, to: 7, plus: 'forward mids', minus: 'recessed mids' },
+  { name: 'Presence', from: 8, to: 9, plus: 'forward, possibly shouty upper mids', minus: 'laid-back vocals' },
+  { name: 'Treble', from: 10, to: 11, plus: 'bright treble', minus: 'dark / rolled-off treble' }
+]
+export function describeDeviation(dev) {
+  if (!Array.isArray(dev)) return null
+  const regions = REGIONS.map((r) => {
+    const vals = dev.slice(r.from, r.to + 1).filter((v) => v !== null && Number.isFinite(v))
+    return { name: r.name, dev: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null, plus: r.plus, minus: r.minus }
+  })
+  const known = regions.filter((r) => r.dev !== null)
+  if (!known.length) return null
+  const worst = Math.max(...known.map((r) => Math.abs(r.dev)))
+  const label = worst < 1.5 ? 'Very close to target' : worst < 3 ? 'Close to target' : worst < 5 ? 'Noticeably different' : 'Far from target'
+  const notes = known.filter((r) => Math.abs(r.dev) >= 2).sort((a, b) => Math.abs(b.dev) - Math.abs(a.dev))
+    .map((r) => `${r.name} ${r.dev > 0 ? '+' : '−'}${Math.abs(r.dev).toFixed(1)} dB (${r.dev > 0 ? r.plus : r.minus})`)
+  return { label, regions, notes, worst: Math.round(worst * 10) / 10 }
+}
+
 export function DeviationPanel({ curves, targetPoints, targetName }) {
   if (!targetPoints || !curves.length) return null
   const rows = curves.map((c) => ({ c, dev: deviationByBand(c.points, targetPoints) })).filter((r) => r.dev)
@@ -217,6 +241,18 @@ export function DeviationPanel({ curves, targetPoints, targetName }) {
         ))}
       </div>
       <p className="hint"><span className="dev-key dev-hot" /> above target (too much) · <span className="dev-key dev-cold" /> below target (too little) · aligned at 500 Hz, intensity saturates at ±6 dB</p>
+      <ul className="dev-summary" aria-label="Plain-language summary per curve">
+        {rows.map(({ c, dev }) => {
+          const s = describeDeviation(dev)
+          if (!s) return null
+          return (
+            <li key={c.id || c.name}>
+              <span className="swatch" style={{ background: c.color }} /> <strong>{c.name}</strong> — {s.label}{s.notes.length ? `: ${s.notes.join('; ')}` : ''}
+            </li>
+          )
+        })}
+      </ul>
+      <p className="hint">This summary describes <em>where</em> a curve departs from the target. It is not a preference rating.</p>
     </div>
   )
 }

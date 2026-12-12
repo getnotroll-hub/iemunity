@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
+// Pendengar hanya satu kali setiap saluran; mengembalikan fungsi nyahdaftar supaya React tak menumpuk pendengar
+const listen = (channel, cb) => {
+  const h = (_e, data) => cb(data)
+  ipcRenderer.on(channel, h)
+  return () => ipcRenderer.removeListener(channel, h)
+}
+
 contextBridge.exposeInMainWorld('api', {
   dbIndex: () => ipcRenderer.invoke('db-index'),
   dbMeasurements: (name, rig, source) => ipcRenderer.invoke('db-measurements', name, rig, source),
@@ -23,5 +30,11 @@ contextBridge.exposeInMainWorld('api', {
   updateCheck: () => ipcRenderer.invoke('update-check'),
   updateDownload: () => ipcRenderer.invoke('update-download'),
   updateInstall: () => ipcRenderer.invoke('update-install'),
-  onUpdateProgress: (cb) => ipcRenderer.on('update-progress', (_e, data) => cb(data))
+  onUpdateProgress: (cb) => listen('update-progress', cb),
+  appInfo: () => ipcRenderer.invoke('app-info'),
+  openReleases: () => ipcRenderer.invoke('open-releases'),
+  settingsGet: () => ipcRenderer.invoke('settings-get'),
+  settingsSet: (patch) => ipcRenderer.invoke('settings-set', patch),
+  trayState: (state) => ipcRenderer.invoke('tray-state', state),
+  onTrayAction: (cb) => listen('tray-action', cb)
 })

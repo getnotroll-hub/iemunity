@@ -1,5 +1,6 @@
 import React, { useState, useRef, useCallback } from 'react'
-import { parseEqText, graphicEqToText, eqToAutoEqParametric, eqToSquigParametric, eqToEqualizerApo } from './dsp'
+import { graphicEqToText, eqToAutoEqParametric, eqToSquigParametric, eqToEqualizerApo } from './dsp'
+import { parseAnyEq } from './eqImport'
 
 // ── Universal EQ format export/import ──
 // Squig.link / AutoEq / Wavelet / Peace format (.parametric / txt)
@@ -8,31 +9,38 @@ import { parseEqText, graphicEqToText, eqToAutoEqParametric, eqToSquigParametric
 export { eqToSquigParametric, eqToEqualizerApo }
 
 export function UniversalEqPanel({ filters, preamp, onFiltersFromDevice }) {
+  const [msg, setMsg] = useState('')
   const exportUniversal = async () => {
     if (!window.api) return
     const txt = eqToSquigParametric(filters, preamp)
     await window.api.saveText('eq.parametric', txt)
   }
 
+  // Import: AutoEq / Poweramp / Neutron / squig.link / Equalizer APO config.txt / GraphicEQ (Wavelet, JamesDSP) / JSON IEMunity
   const importUniversal = async () => {
     if (!window.api) return
-    const raw = await window.api.loadPreset()
+    let raw
+    try { raw = await window.api.loadPreset() } catch (e) { setMsg(`Import failed: ${e.message}`); return }
     if (!raw) return
     try {
-      // satu parser sahaja (dsp.parseEqText) — dulu ada salinan kedua di sini yang boleh tersasar dari yang asal
-      const { filters, preamp } = parseEqText(raw)
-      if (!filters.length) throw new Error('No "Filter N: ON PK Fc … Hz Gain … dB Q …" lines found in file')
-      onFiltersFromDevice(filters, preamp)
+      const r = parseAnyEq(raw)
+      if (!r.filters.length) { setMsg(r.note); return }
+      onFiltersFromDevice(r.filters, r.preamp)
+      setMsg(`Imported ${r.note}`)
     } catch (e) {
-      alert(`Import failed: ${e.message}`)
+      setMsg(`Import failed: ${e.message}`)
     }
   }
 
   return (
-    <div className="row">
-      <button onClick={exportUniversal}>⬇ Export universal EQ (.parametric)</button>
-      <button onClick={importUniversal}>⬆ Import universal EQ</button>
-    </div>
+    <>
+      <div className="row">
+        <button onClick={exportUniversal}>⬇ Export universal EQ (.parametric)</button>
+        <button onClick={importUniversal}>⬆ Import EQ file…</button>
+      </div>
+      <p className="hint">Import reads AutoEq, Poweramp, Neutron, squig.link, Equalizer APO <code>config.txt</code>, Wavelet / JamesDSP <code>GraphicEQ</code> (fitted to filters) and IEMunity JSON.</p>
+      {msg && <p className="hint" role="status">{msg}</p>}
+    </>
   )
 }
 

@@ -1,5 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
-import { autoEQ, calcPreamp, eqToText, parseEqText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, eqCascadeCoeffs, GAINLESS_TYPES, SOUND_SIGNATURES } from './dsp'
+import workletUrl from './eq-worklet.js?url'
+import { parseAnyEq } from './eqImport'
+import { autoEQ, calcPreamp, eqToText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, eqCascadeCoeffs, GAINLESS_TYPES, SOUND_SIGNATURES } from './dsp'
 
 const MAX_LIVE = 16 // biquad pra-bina — tambah/buang filter semasa main tak perlu restart audio
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
@@ -8,54 +10,11 @@ const biquadType = (t) => ({ LSQ: 'lowshelf', HSQ: 'highshelf', LP: 'lowpass', H
 
 // Enjin EQ utama: AudioWorklet yang menjalankan biquad RBJ yang SAMA dengan dsp.js (koefisien dikira di thread utama
 // pada kadar sampel konteks) — supaya apa yang didengar = lengkung pada graf, termasuk shelf berasaskan Q dan LP/HP/notch.
-const WORKLET_SRC = `
-class IemunityEq extends AudioWorkletProcessor {
-  constructor() {
-    super()
-    this.c = []
-    this.z = []
-    this.port.onmessage = (e) => { this.c = (e.data && e.data.coeffs) || [] }
-  }
-  process(inputs, outputs) {
-    const input = inputs[0]
-    const output = outputs[0]
-    if (!input || !input.length) return true
-    for (let ch = 0; ch < output.length; ch++) {
-      const x = input[Math.min(ch, input.length - 1)]
-      const y = output[ch]
-      if (!this.z[ch]) this.z[ch] = new Float64Array(2 * 64)
-      const z = this.z[ch]
-      for (let i = 0; i < y.length; i++) y[i] = x[i]
-      const n = Math.min(this.c.length, 64)
-      for (let s = 0; s < n; s++) {
-        const k = this.c[s]
-        const b0 = k[0], b1 = k[1], b2 = k[2], a1 = k[3], a2 = k[4]
-        let z1 = z[2 * s], z2 = z[2 * s + 1]
-        for (let i = 0; i < y.length; i++) {
-          const xi = y[i]
-          const o = b0 * xi + z1
-          z1 = b1 * xi - a1 * o + z2
-          z2 = b2 * xi - a2 * o
-          y[i] = o
-        }
-        z[2 * s] = z1
-        z[2 * s + 1] = z2
-      }
-      // seksyen yang dibuang: kosongkan keadaan supaya tiada "ekor" lama bila filter ditambah semula
-      for (let s = n; s < 64; s++) { z[2 * s] = 0; z[2 * s + 1] = 0 }
-    }
-    return true
-  }
-}
-registerProcessor('iemunity-eq', IemunityEq)
-`
+// (kod worklet ada dalam eq-worklet.js — fail sebenar, bukan Blob, supaya CSP boleh melarang script blob:)
 const workletLoads = new WeakMap()
 const ensureWorklet = (ctx) => {
   if (!ctx.audioWorklet) return Promise.reject(new Error('AudioWorklet unavailable'))
-  if (!workletLoads.has(ctx)) {
-    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'text/javascript' }))
-    workletLoads.set(ctx, ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url)))
-  }
+  if (!workletLoads.has(ctx)) workletLoads.set(ctx, ctx.audioWorklet.addModule(workletUrl))
   return workletLoads.get(ctx)
 }
 const FIELD_LIMITS = { freq: [10, 24000], gain: [-30, 30], q: [0.1, 30] }
@@ -90,7 +49,7 @@ function NumField({ value, onCommit, limits, step, label }) {
   )
 }
 
-export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve, targetPoints, curves = [], deviceConstraints, customTargets = {}, hearingProfile, appFilters, appPreamp, onApplyToDevice, onUndo, onRedo, canUndo, canRedo, preampOverride, onPreampOverride, blind }) {
+export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve, targetPoints, curves = [], deviceConstraints, customTargets = {}, hearingProfile, appFilters, appPreamp, onApplyToDevice, onUndo, onRedo, canUndo, canRedo, preampOverride, onPreampOverride, blind, rigCompTable = null }) {
   const [filters, setFilters] = useState([])
   // preamp dimiliki App (boleh di-override manual) — tiada salinan setempat yang boleh tak segerak
   const preamp = appPreamp ?? 0
@@ -236,7 +195,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
     if (rigComp && autoTarget.startsWith('target:')) {
       const cRig = rigOfCurve(selectedCurve)
       const tRig = rigOfTarget(autoTarget.slice(7))
-      if (cRig !== tRig) meas = meas.map(([f, v]) => [f, v + rigOffsetDb(cRig, tRig, f)])
+      if (cRig !== tRig) meas = meas.map(([f, v]) => [f, v + rigOffsetDb(cRig, tRig, f, rigCompTable)])
     }
     const curveName = selectedCurve.name
     // AutoEQ ialah kerja CPU segerak — tunjuk "Running…" & beri browser peluang paint dulu
@@ -279,14 +238,16 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
 
   const importEq = async () => {
     if (!window.api) return
-    const raw = await window.api.loadPreset()
+    let raw
+    try { raw = await window.api.loadPreset() } catch (e) { setStatus(`Import failed: ${e.message}`); return }
     if (!raw) return
     try {
-      const { filters: f, preamp: pa } = parseEqText(raw)
-      if (!f.length) throw new Error('no "Filter N: ON PK Fc … Hz Gain … dB Q …" lines found')
-      setFilters(f)
-      onFiltersChange(f, pa, selectedCurve?.name)
-      setStatus(`Imported ${f.length} filters`)
+      // semua format: AutoEq/Poweramp/APO config.txt/GraphicEQ/JSON (lihat eqImport.js)
+      const r = parseAnyEq(raw)
+      if (!r.filters.length) throw new Error(r.note)
+      setFilters(r.filters)
+      onFiltersChange(r.filters, r.preamp, selectedCurve?.name, null, { absolutePreamp: true }) // pre-amp fail import dipakai tepat (bukan ditimpa override manual)
+      setStatus(`Imported ${r.note}`)
     } catch (e) {
       setStatus(`Import failed: ${e.message}`)
     }
@@ -576,8 +537,8 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
       {autoTarget.startsWith('target:') && compat(autoTarget.slice(7)) === 'mismatch' && (
         <div className="warn-msg">
           ⚠ Rig mismatch: {rigOfCurve(selectedCurve)} measurement vs {rigOfTarget(autoTarget.slice(7))} target — the 2–5 kHz and 7–10 kHz regions can read several dB differently between rigs. Prefer a target from the same rig.
-          <label className="chk" style={{ display: 'flex', marginTop: 4 }} title="Shifts the measurement by a rough generic 5128↔711 offset before running AutoEQ. Verify by ear.">
-            <input type="checkbox" checked={rigComp} onChange={(e) => setRigComp(e.target.checked)} /> Compensate the rig difference (rough estimate, ≈ ±4 dB at most)
+          <label className="chk" style={{ display: 'flex', marginTop: 4 }} title={rigCompTable ? `Uses your own calibration "${rigCompTable.name}" (Library → Rig compensation).` : 'Shifts the measurement by a rough generic 5128↔711 offset before running AutoEQ. Verify by ear.'}>
+            <input type="checkbox" checked={rigComp} onChange={(e) => setRigComp(e.target.checked)} /> Compensate the rig difference ({rigCompTable ? `your calibration "${rigCompTable.name}"` : 'rough estimate, ≈ ±4 dB at most'})
           </label>
         </div>
       )}

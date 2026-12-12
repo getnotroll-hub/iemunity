@@ -123,7 +123,7 @@ export default function DbBrowser({ models, onAdd, isFav, toggleFav, loading }) 
 
       {models.length > 0 && !showModelList && (
         <>
-          <ul className="brand-list">
+          <ul className="brand-list" data-no-translate>
             {brands.map(([b, n]) => (
               <li key={b} className={brand === b ? 'sel' : ''}>
                 <button className="brand-btn" onClick={() => { setBrand(b); setTab('models') }}>
@@ -139,7 +139,7 @@ export default function DbBrowser({ models, onAdd, isFav, toggleFav, loading }) 
         <>
           {brand && !searching && <button className="back" onClick={() => { setBrand(''); setTab('brands') }}>← All brands · {brand}</button>}
           <p className="hint" aria-live="polite">{allFiltered.length.toLocaleString()} {allFiltered.length === 1 ? 'model' : 'models'}{allFiltered.length > LIMIT ? ` — showing first ${LIMIT}, refine your search` : ''}</p>
-          <ul className="model-list">
+          <ul className="model-list" data-no-translate>
             {filteredModels.map((m, i) => (
               <li className="model-row" key={`${m.name}|||${m.rig}|||${m.source || ''}|||${i}`}>
                 <button className="model-btn" onClick={() => onAdd(m)} title={m.source ? `Add to graph — ${m.source} (${m.form || 'in-ear'})` : 'Add to graph'}>

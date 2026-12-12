@@ -4,11 +4,25 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.3.1-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.4.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 ---
 
 ## 🆕 What's new
+
+**1.4.0**
+- **Profiles with auto-switch** — save an EQ with a match text (e.g. your DAC's name). When Windows' default output or a connected dongle matches, IEMunity loads that profile (optionally also writes it to Equalizer APO)
+- **System tray + global hotkeys** (opt-in, Library → App settings) — keep running in the tray; `Ctrl+Alt+E` toggles the system EQ, `Ctrl+Alt+PgUp / PgDn` cycle profiles
+- **Compare EQ** — overlay any preset, profile or device EQ against what you are editing now, with a filter-by-filter table
+- **Device sync status** — after a Pull or Push, the Device tab tells you whether the dongle holds exactly your EQ, the same sound with a different layout, or something different
+- **Import more EQ formats** — Equalizer APO `config.txt` (including `Filter: ON …` lines without numbers), Wavelet / JamesDSP `GraphicEQ` (fitted to parametric filters) and IEMunity JSON, next to AutoEq / Poweramp / Neutron
+- **Your own rig compensation** — build a 5128 ↔ 711 correction from two measurements of the *same* IEM instead of relying on the rough built-in estimate
+- **Plain-language band summary** under the deviation heatmap ("Bass +3.2 dB (extra bass); Treble −2.1 dB (dark / rolled-off)"). It is not a preference rating
+- **Rank vs target filters** — restrict to your collection or favorites, filter by brand/source, cap by the price *you* entered in My Collection, take the Target adj sliders into account, export the ranking as CSV
+- **Languages** — English, Bahasa Melayu, Bahasa Indonesia and 简体中文 now translate every panel and status message, not just the shell
+- **Portable build** can now check for new versions (it opens the download page; it still cannot install updates itself)
+- **Electron 33 → 45** (current Chromium security fixes)
+- **Hardening & reliability** — strict Content-Security-Policy, sandboxed renderer, one app instance, a diagnostics log, no more silently swallowed errors, a FiiO "save to device" report that was not awaited (so failures looked like success), a crash when one source returned a malformed phone book, and a weekly CI check that the Crinacle / squig.link / AutoEq formats have not changed
 
 **1.3.1** — fixes the AutoEq index refresh (GitHub truncates the repository listing, so it failed every time) and explains *why* a source is unreachable (DNS, timeout, rate limit, HTTP status); startup now says when sources could not be reached.
 
@@ -52,7 +66,9 @@ Full notes for every version are on the [Releases](https://github.com/getnotroll
 - **Audition engine** that matches the graph (AudioWorklet), with live updates while you edit — pink noise, tones, sweeps, audio files
 - **Level-matched A/B** so the louder version doesn't win by default
 - **Blind test** — EQ vs original with a p-value, or two IEMs with names hidden
-- Opt-in rough 5128 ↔ 711 compensation for AutoEQ across rigs
+- Opt-in 5128 ↔ 711 compensation for AutoEQ across rigs — a rough built-in estimate, or your own calibration built from two measurements of the same IEM
+- **Import** AutoEq, Poweramp, Neutron, squig.link, Equalizer APO `config.txt`, Wavelet / JamesDSP `GraphicEQ` and IEMunity JSON
+- **Compare EQ** — preset / profile / device EQ vs the one you are editing (overlay + filter table)
 
 ### 🖥 System-wide EQ (Equalizer APO)
 - Tools → **Apply to Equalizer APO**: detects the install, writes `iemunity.txt` and one `Include: iemunity.txt` line, keeps your original `config.txt` backed up and byte-for-byte intact
@@ -87,7 +103,8 @@ Device extras: DAC filter selection, gain mode, work mode, mic gain, L/R balance
 - **Library backup & restore** — favorites, collection, presets, targets, workspaces and settings in one file
 - Share links — full curve + EQ state in one base64 string
 - Light/dark themes + accent colors, resizable sidebar, layout that adapts to small windows
-- Interface language: English, or Bahasa Melayu for the app shell
+- Interface language: English, Bahasa Melayu, Bahasa Indonesia or 简体中文
+- Profiles that switch automatically per output device / dongle, optional tray icon and global hotkeys
 - Offline mode — the database caches locally after the first successful load or refresh
 - Auto-update via GitHub Releases
 
@@ -148,6 +165,8 @@ Press `?` in the app for the full list.
 | `Esc` | Close menu / dialog |
 | Scroll / Drag | Zoom / pan on the graph |
 | Right-click | Add EQ node, set target, pin curve |
+| `Ctrl+Alt+E` *(global, opt-in)* | Toggle the system EQ (Equalizer APO) |
+| `Ctrl+Alt+PgUp` / `PgDn` *(global, opt-in)* | Next / previous profile |
 
 ---
 
@@ -175,7 +194,10 @@ Honest notes on what is and is not covered:
 - **The 5128 ↔ 711 compensation is a rough estimate** (about ±4 dB at most), not calibration data. Verify by ear.
 - **Hardware coverage depends on the protocol tables.** Device support is ported from open-source protocols; behaviour on real hardware was not re-verified for every device in recent releases.
 - **Equalizer APO integration is Windows-only** and relies on APO resolving `Include: iemunity.txt` relative to its config folder. Writing to Program Files may need permission; the app tells you if Windows denies it.
-- **Translations cover the app shell only** (tabs, toolbar, tables, headings, shortcuts). Deeper panels and status messages are English.
+- **Translations are hand-written, not exhaustive.** Panels, buttons, hints and the common status messages are covered; rare error texts, device names and anything coming from a data source stay in English. Indonesian and Chinese in particular would benefit from a native-speaker review.
+- **No hardware has been verified by the maintainer.** The Device tab lists what is implemented (push / pull per brand) and shows “no report yet” for hardware confirmation; byte-level tests only guard against *accidental changes* to the packets, they cannot prove a protocol is right.
+- **Auto-switch needs readable output names.** If Windows hides audio output names from the app, only USB dongles can trigger a profile (the Library tab says so).
+- **The database has no prices.** “Max price” in *Rank vs target* only uses prices you enter in My Collection.
 - **The installer is not code-signed**, and the portable build does not auto-update.
 - **A source can be offline.** If a refresh reports problems, the message names the cause for each source (DNS, timeout, rate limit, HTTP status); cached data is kept.
 
@@ -194,13 +216,16 @@ npm install
 npm run dev      # development with hot reload
 npm run build    # production build
 npm test         # unit tests (vitest)
+npm run check:sources   # live check that Crinacle / squig.link / AutoEq data formats still parse
 npm run lint     # ESLint (undefined identifiers and JSX)
 npm run dist     # build installer (.exe)
 ```
 
-**Stack:** Electron 33 · React 18 · Vite · WebHID / Web Serial · Web Audio (AudioWorklet)
+**Stack:** Electron 45 · React 18 · Vite · WebHID / Web Serial · Web Audio (AudioWorklet)
 
-**CI:** every pull request runs lint, tests and a build ([workflow](.github/workflows/ci.yml)).
+**CI:** every pull request runs lint, tests and a build ([workflow](.github/workflows/ci.yml)). A weekly [data-source check](.github/workflows/sources.yml) parses real measurements from every source with the app's own parsers.
+
+**Code map:** `src/main` (Electron main: data fetching, Equalizer APO, tray, updater) · `src/renderer/src` (React UI; `hooks/` and `components/` hold the pieces split out of `App.jsx`; `devicePackets.js` builds the dongle packets; `lang/table.js` is the single translation table) · `protocol/` is an unused reference copy of the upstream devicePEQ handlers — the app's device code is `DevicePanel.jsx` + `devicePackets.js`.
 
 **Releases:** bump `version` in `package.json`, merge to `main`, then push a tag:
 
