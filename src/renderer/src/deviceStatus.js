@@ -16,7 +16,10 @@ export const HANDLER_CAPS = {
 // Laporan pengesahan perkakasan sebenar. KOSONG sengaja: kod ini porting protokol sumber terbuka dan penulis tak boleh
 // mengaku peranti "disahkan" tanpa ujian pada perkakasan. Tambah entri bila ada laporan pengguna yang boleh dipercayai:
 //   { handler: 'fiio', model: 'JadeAudio JA11', by: 'nama/GitHub', date: '2026-01-01', note: 'push + pull OK' }
-export const HARDWARE_REPORTS = []
+// Pengesahan = bacaan semula daftar peranti (Pull) selepas Push, bukan penilaian bunyi.
+export const HARDWARE_REPORTS = [
+  { handler: 'walkplay', model: 'CrinEar Protocol Max (USB 3302:43CC, SchemeNo16)', by: 'maintainer', date: '2026-12-12', note: 'Protocol Max: Push + Pull verified by register read-back (10 filters; a 0.5 dB change was written, read back and restored exactly)' }
+]
 
 export function deviceRows() {
   const rows = []
