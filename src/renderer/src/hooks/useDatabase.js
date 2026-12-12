@@ -52,6 +52,12 @@ export function useDatabase(setStatus) {
     setRefreshing(false)
   }, [setStatus])
 
+  // Muat semula indeks sahaja (cth. selepas laman squig.link tambahan ditambah/dibuang) — tanpa muat turun semula semuanya
+  const reloadIndex = useCallback(async () => {
+    if (!window.api) return
+    try { setModels(await window.api.dbIndex()) } catch (e) { setStatus(`Index failed: ${e.message}`) }
+  }, [setStatus])
+
   const clearMeasurementCache = useCallback(async () => {
     if (!window.api) return
     try {
@@ -63,5 +69,5 @@ export function useDatabase(setStatus) {
     }
   }, [setStatus])
 
-  return { models, targets, dbLoading, refreshing, cacheInfo, refreshDatabase, clearMeasurementCache }
+  return { models, targets, dbLoading, refreshing, cacheInfo, refreshDatabase, reloadIndex, clearMeasurementCache }
 }

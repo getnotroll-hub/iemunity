@@ -1,6 +1,6 @@
 {
   "name": "iemunity",
-  "version": "1.4.4",
+  "version": "1.5.0",
   "description": "IEMunity — Frequency response comparison & device PEQ tool for IEMs and headphones — 10,000+ measurements, AutoEQ, hardware DSP control",
   "main": "out/main/index.js",
   "author": "nashr",
@@ -11,7 +11,8 @@
     "dist": "electron-vite build && electron-builder",
     "test": "vitest run",
     "lint": "eslint .",
-    "check:sources": "node scripts/check-sources.mjs"
+    "check:sources": "node scripts/check-sources.mjs",
+    "e2e": "node scripts/e2e/run.mjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.9",

@@ -544,6 +544,15 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       setStatus(`Device supports only PK / LSQ / HSQ filters — disable or remove the ${unsupported.map((f) => f.type).join('/')} filter(s) before pushing`)
       return false
     }
+    // Gandaan di luar had peranti TAK dikapit senyap: tolak Push dengan mesej jelas.
+    const gMax = d.constraints?.maxGain ?? null
+    const gMin = d.constraints?.minGain ?? null
+    const overGain = filters.filter((f) => f.enabled !== false && !['LP', 'HP', 'NO'].includes(f.type) && ((gMax !== null && f.gain > gMax) || (gMin !== null && f.gain < gMin)))
+    if (overGain.length) {
+      pushFailedRef.current = true
+      setStatus(`Push refused — ${overGain.length} filter(s) are outside the device gain range (${gMin ?? '?'} to +${gMax ?? '?'} dB): ${overGain.map((f) => `${f.gain > 0 ? '+' : ''}${f.gain} dB @ ${Math.round(f.freq)} Hz`).join(', ')}. Lower the gain (or run AutoEQ with the device limits) and push again.`)
+      return false
+    }
     pushFailedRef.current = false
     const fn =
       d.handler === 'fiio' ? pushFiio

@@ -666,7 +666,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
         return (
           <p className="warn-msg">
             ⚠ Headroom {deviceConstraints.model || 'device'}: {overCount ? `max ${maxF} bands — reduce filters; ` : ''}
-            {overGain.length > 0 ? `${overGain.length} filter(s) exceed ±${maxG}dB (${overGain.map((f) => `${f.gain > 0 ? '+' : ''}${f.gain}dB@${Math.round(f.freq)}Hz`).join(', ')}) — will be clamped on push` : ''}
+            {overGain.length > 0 ? `${overGain.length} filter(s) exceed ±${maxG}dB (${overGain.map((f) => `${f.gain > 0 ? '+' : ''}${f.gain}dB@${Math.round(f.freq)}Hz`).join(', ')}) — Push will be refused until you lower them` : ''}
           </p>
         )
       })()}

@@ -2,6 +2,9 @@ import { app, BrowserWindow, ipcMain, dialog, session, shell, Tray, Menu, global
 import { join, dirname, basename } from 'path'
 import fs from 'fs'
 import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels } from './parsers'
+import { lookup as dnsLookup } from 'dns/promises'
+import https from 'node:https'
+import { isPrivateAddress } from './net'
 
 // Log amaran/ralat ke konsol DAN fail (userData/iemunity.log, dipusing pada 512 KB) — dulu banyak kegagalan ditelan senyap
 // sehingga punca masalah (cache rosak, sumber gagal, config APO tak boleh dibaca) mustahil dijejak.
@@ -56,6 +59,58 @@ const BROWSER_HEADERS = {
 
 // fetch dengan timeout — tanpa ini, network yang tergantung akan bekukan "Loading database" selamanya
 const fetchT = (url, opts = {}, ms = 20000) => fetch(url, { ...opts, signal: AbortSignal.timeout(ms) })
+
+// ── Laman tersuai (dimasukkan pengguna): hanya alamat AWAM. Lihat fetchPublic di bawah. ──
+// Sambungan DIPIN: nama hos diselesaikan sekali, semua alamatnya diperiksa, dan sambungan dibuat ke alamat yang sudah
+// disahkan (opsyen lookup). Jadi DNS tak boleh ditukar antara pengesahan dan sambungan (DNS rebinding). TLS tetap guna
+// nama hos asal untuk SNI dan pengesahan sijil. Redirect tidak diikuti; respons dihadkan 8 MB.
+function fetchPublic(urlStr, opts = {}, ms = 20000) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const u = new URL(urlStr)
+      if (u.protocol !== 'https:') throw new Error('Only https sites are allowed')
+      const addrs = await dnsLookup(u.hostname, { all: true })
+      if (!addrs.length || addrs.some((a) => isPrivateAddress(a.address))) throw new Error('That address points to a private network')
+      const pin = addrs[0]
+      const req = https.request({
+        hostname: u.hostname,
+        port: u.port || 443,
+        path: u.pathname + u.search,
+        method: 'GET',
+        headers: opts.headers || {},
+        timeout: ms,
+        lookup: (_host, o, cb) => (o && o.all ? cb(null, [{ address: pin.address, family: pin.family }]) : cb(null, pin.address, pin.family))
+      }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400) {
+          res.resume()
+          return reject(new Error('Redirects are not followed for extra sites'))
+        }
+        const chunks = []
+        let size = 0
+        res.on('data', (c) => {
+          size += c.length
+          if (size > 8 * 1024 * 1024) { req.destroy(new Error('Response too large')); return }
+          chunks.push(c)
+        })
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf-8')
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode,
+            text: async () => text,
+            json: async () => JSON.parse(text)
+          })
+        })
+        res.on('error', reject)
+      })
+      req.on('timeout', () => req.destroy(new Error('timed out')))
+      req.on('error', reject)
+      req.end()
+    } catch (e) {
+      reject(e)
+    }
+  })
+}
 
 // sumber yang gagal di-refresh (offline) — dilaporkan ke renderer selepas Refresh
 const offlineSources = new Map() // nama sumber → sebab ringkas
@@ -159,15 +214,46 @@ const SQUIG_SITES = [
   { name: 'bedrock', url: 'https://bedrock.squig.link/', rig: '711' }
 ]
 
+// Laman squig.link TAMBAHAN yang dimasukkan pengguna (userData/custom-squig-sites.json). Hanya https awam, dan hanya
+// dimasukkan selepas buku telefon sebenarnya dimuat turun dan diparse.
+const CUSTOM_SITES_FILE = join(app.getPath('userData'), 'custom-squig-sites.json')
+function loadCustomSites() {
+  try {
+    const a = JSON.parse(fs.readFileSync(CUSTOM_SITES_FILE, 'utf-8'))
+    return Array.isArray(a) ? a.filter((s) => s && typeof s.url === 'string' && typeof s.name === 'string').slice(0, 20) : []
+  } catch (e) {
+    if (e.code !== 'ENOENT') logWarn('custom squig sites unreadable', e)
+    return []
+  }
+}
+function saveCustomSites(list) {
+  fs.writeFileSync(CUSTOM_SITES_FILE, JSON.stringify(list, null, 2), 'utf-8')
+}
+function allSquigSites() {
+  return [...SQUIG_SITES, ...loadCustomSites().map((s) => ({ name: s.name, url: s.url, rig: '711', custom: true }))]
+}
+function normaliseSiteUrl(raw) {
+  let u
+  try { u = new URL(String(raw || '').trim()) } catch (_) { throw new Error('Not a valid web address') }
+  if (u.protocol !== 'https:') throw new Error('Use an https:// address')
+  const h = u.hostname
+  // tolak alamat tempatan / IP / intranet — laman ini diambil dari PC pengguna
+  if (!h.includes('.') || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || /^[\d.]+$/.test(h) || h.includes(':')) {
+    throw new Error('Only public website addresses are allowed')
+  }
+  return `${u.origin}/`
+}
+
 let squigBooksCache = null
 
 async function getSquigBooks() {
   if (squigBooksCache) return squigBooksCache
   squigBooksCache = await Promise.all(
-    SQUIG_SITES.map(async (site) => {
+    allSquigSites().map(async (site) => {
       let book = null
       try {
-        const r = await fetchT(site.url + 'data/phone_book.json', { headers: BROWSER_HEADERS })
+        const bookUrl = site.url + 'data/phone_book.json'
+        const r = site.custom ? await fetchPublic(bookUrl, { headers: BROWSER_HEADERS }) : await fetchT(bookUrl, { headers: BROWSER_HEADERS })
         if (!r.ok) throw new Error(String(r.status))
         book = await r.json()
         writeJsonCache(`book_squig_${site.name}`, book)
@@ -598,7 +684,14 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
       if (!points) {
         const url = site.url + 'data/' + encodeURIComponent(`${sq.file} ${ch}.txt`)
         try {
-          const text = await fetchWithHeaders(url)
+          let text
+          if (site.custom) {
+            const r = await fetchPublic(url, { headers: BROWSER_HEADERS })
+            if (!r.ok) throw new Error(`HTTP ${r.status}`)
+            text = await r.text()
+          } else {
+            text = await fetchWithHeaders(url)
+          }
           points = parseSquigRew(text)
         } catch (e) {
           // satu saluran (L/R) boleh tiada di server — bukan ralat; tetapi catat supaya boleh dijejak
@@ -635,6 +728,31 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
 })
 
 ipcMain.handle('db-targets', () => loadTargets())
+
+// ── Laman squig.link tambahan ──
+ipcMain.handle('squig-sites-list', () => loadCustomSites())
+ipcMain.handle('squig-site-add', async (_e, rawUrl) => {
+  const url = normaliseSiteUrl(rawUrl)
+  const list = loadCustomSites()
+  if (list.some((s) => s.url === url) || SQUIG_SITES.some((s) => s.url === url)) throw new Error('That site is already in the list')
+  if (list.length >= 20) throw new Error('At most 20 extra sites')
+  const r = await fetchPublic(`${url}data/phone_book.json`, { headers: BROWSER_HEADERS })
+  if (!r.ok) throw new Error(`The site has no phone book (HTTP ${r.status})`)
+  const book = await r.json()
+  if (!Array.isArray(book) || !book.some((m) => m && Array.isArray(m.phones))) throw new Error('The phone book is not in the squig.link format')
+  const base = (new URL(url).hostname.replace(/\.squig\.link$/, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)) || 'site'
+  let name = base
+  for (let k = 2; list.some((s) => s.name === name) || SQUIG_SITES.some((s) => s.name === name); k++) name = `${base}-${k}`
+  list.push({ name, url })
+  saveCustomSites(list)
+  squigBooksCache = null
+  return { name, url, models: squigBookToModels(book).length }
+})
+ipcMain.handle('squig-site-remove', (_e, name) => {
+  saveCustomSites(loadCustomSites().filter((s) => s.name !== String(name)))
+  squigBooksCache = null
+  return true
+})
 
 // ── auto-update IPC ──
 // ── Sandaran EQ dongle (userData/device-backups/*.json) — dibuat automatik sebelum setiap Push ──
@@ -802,6 +920,17 @@ ipcMain.handle('save-text', async (_e, defaultName, data) => {
   })
   if (result.canceled || !result.filePath) return false
   fs.writeFileSync(result.filePath, data, 'utf-8')
+  return true
+})
+
+// Simpan fail binari (WAV FIR untuk Equalizer APO). Hanya .wav, saiz dihadkan.
+ipcMain.handle('save-binary', async (_e, defaultName, bytes) => {
+  const name = String(defaultName || 'fir.wav')
+  if (!/\.wav$/i.test(name)) throw new Error('Only .wav files can be saved this way')
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > 16 * 1024 * 1024) throw new Error('Invalid file data')
+  const result = await dialog.showSaveDialog({ defaultPath: name, filters: [{ name: 'WAV audio', extensions: ['wav'] }] })
+  if (result.canceled || !result.filePath) return false
+  fs.writeFileSync(result.filePath, Buffer.from(bytes))
   return true
 })
 
