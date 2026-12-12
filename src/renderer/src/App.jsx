@@ -12,6 +12,7 @@ import CurveTable, { rigLabel } from './components/CurveTable'
 import DeviceSync from './components/DeviceSync'
 import DeviceCapabilities from './components/DeviceCapabilities'
 import DeviceBackups from './components/DeviceBackups'
+import Card from './components/Card'
 import { HANDLER_CAPS } from './deviceStatus'
 import { makeBackup, parseBackup, backupFileName } from './deviceBackup'
 import { usePersisted } from './hooks/usePersisted'
@@ -1041,17 +1042,19 @@ export default function App() {
             }}
           />
           {deviceConnected && (
-            <DeviceSync
-              snapshot={deviceSnap}
-              current={currentEq}
-              maxFilters={deviceConstraints?.maxFilters}
-              onLoadSnapshot={() => deviceSnap && onFiltersChange(deviceSnap.filters, deviceSnap.preamp, undefined, null, { absolutePreamp: true })}
-              onSaveProfile={() => {
-                if (!deviceSnap) return
-                const n = lib.addProfile({ name: `${deviceSnap.model || 'Device'} (from device)`, match: deviceSnap.model || '', filters: deviceSnap.filters, preamp: deviceSnap.preamp })
-                if (n) setStatus(`Profile “${n.name}” saved — edit its match text in Library → Profiles`)
-              }}
-            />
+            <Card title="Dongle sync">
+              <DeviceSync
+                snapshot={deviceSnap}
+                current={currentEq}
+                maxFilters={deviceConstraints?.maxFilters}
+                onLoadSnapshot={() => deviceSnap && onFiltersChange(deviceSnap.filters, deviceSnap.preamp, undefined, null, { absolutePreamp: true })}
+                onSaveProfile={() => {
+                  if (!deviceSnap) return
+                  const n = lib.addProfile({ name: `${deviceSnap.model || 'Device'} (from device)`, match: deviceSnap.model || '', filters: deviceSnap.filters, preamp: deviceSnap.preamp })
+                  if (n) setStatus(`Profile “${n.name}” saved — edit its match text in Library → Profiles`)
+                }}
+              />
+            </Card>
           )}
           <DeviceBackups
             canRead={deviceConnected && !!(HANDLER_CAPS[deviceConstraints?.handler] || {}).pull && !deviceConstraints?.serial}
@@ -1157,12 +1160,13 @@ export default function App() {
         )}
 
         {viewVisible.length > 0 && (
-          <CompareTable curves={viewVisible} />
+          <Card title="Band levels"><CompareTable curves={viewVisible} /></Card>
         )}
 
         <p className="status">{status}</p>
         <p className="hint">Scroll = zoom · Drag = pan · {models.length} models in database{eqFilters.length > 0 ? ' · EQ nodes ● draggable (freq/gain), double-click remove' : ''}</p>
 
+        <Card title="Curves">
         <CurveTable
           t={t}
           curves={curves}
@@ -1175,6 +1179,7 @@ export default function App() {
           setActiveTab={setActiveTab}
           removeCurve={removeCurve}
         />
+        </Card>
         </div>
       </main>
       {toast && <div className="toast" role="status" aria-live="polite" key={toast.id}>{toast.msg}</div>}

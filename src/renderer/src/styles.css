@@ -376,3 +376,38 @@ h3 { margin-top: 18px; }
 .apoapply code { font-size: 11px; word-break: break-all; }
 .eq-node:focus-visible circle:nth-of-type(2), .edit-node:focus-visible rect { stroke: var(--accent); stroke-width: 3; }
 .eq-node:focus, .edit-node:focus { outline: none; }
+
+/* ───────── Kad (setiap feature dalam bekas ber-border) ───────── */
+:root { --card-bg: #1a1d22; --card-head: #21252c; }
+:root[data-theme="light"] { --card-bg: #f7f8fa; --card-head: #e3e6ec; }
+.sidebar { overflow-x: hidden; }
+.card { border: 1px solid var(--border-strong); border-radius: 10px; background: var(--card-bg); margin: 0 0 12px; overflow: hidden; min-width: 0; }
+.card-head { display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--card-head); border-bottom: 1px solid var(--border-strong); min-width: 0; }
+.card-title { margin: 0; flex: 1; min-width: 0; font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); font-weight: 700; overflow-wrap: break-word; }
+.card-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
+.card-actions .chk { margin: 0; }
+.card-body { padding: 10px 12px 12px; min-width: 0; overflow-wrap: break-word; }
+.card-body > :first-child { margin-top: 0; }
+.card-body > :last-child { margin-bottom: 0; }
+.card .chk { white-space: normal; }
+.card .manage { margin-top: 6px; }
+.card .quick-list:last-child { margin-bottom: 0; }
+.card-body table { max-width: 100%; }
+/* kad yang boleh dilipat (<details>) */
+.card-details > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--card-head); color: var(--text-2); font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.card-details > summary::-webkit-details-marker { display: none; }
+.card-details > summary::after { content: '▾'; margin-left: auto; opacity: 0.7; }
+.card-details:not([open]) > summary::after { content: '▸'; }
+.card-details[open] > summary { border-bottom: 1px solid var(--border-strong); }
+/* panel statistik di kawasan utama mengikut gaya kad yang sama */
+.scorepanel { background: var(--card-bg); border-color: var(--border-strong); border-radius: 10px; }
+.main-bottom .card { margin-top: 12px; }
+.main-bottom .card .manage { margin-top: 0; }
+/* muat dalam lebar kad (sidebar 360px − pad) */
+.card .filter-row input[type="number"] { width: 58px; }
+.card .filter-head span { width: 58px; }
+.card .filters { overflow-x: hidden; margin-top: 0; }
+.card .autoeq select { max-width: none; flex: 1 1 100%; }
+.card .manage th, .card .manage td { padding: 5px 6px; }
+/* senarai pangkalan data dalam bekas ber-border seperti kad lain */
+.brand-list, .model-list { border: 1px solid var(--border-strong); border-radius: 10px; background: var(--card-bg); padding: 4px; }

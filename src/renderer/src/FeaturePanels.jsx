@@ -458,7 +458,6 @@ export function UnitVarianceCompare({ curves }) {
 
   return (
     <div className="unitvar-compare">
-      <h3>Unit Variance Compare</h3>
       <p className="hint">Compare 2 measurements of the same IEM (different units or sources).</p>
       <div className="row">
         <select value={groupA} onChange={(e) => setGroupA(e.target.value)}>

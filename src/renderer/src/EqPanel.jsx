@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
 import workletUrl from './eq-worklet.js?url'
+import Card from './components/Card'
 import { parseAnyEq } from './eqImport'
 import { autoEQ, calcPreamp, eqToText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, eqCascadeCoeffs, GAINLESS_TYPES, SOUND_SIGNATURES } from './dsp'
 
@@ -452,14 +453,18 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
 
   return (
     <div className="eqpanel">
-      <div className="row eqheader">
-        <h3>EQ</h3>
-        <label className="chk"><input type="checkbox" checked={eqOn} disabled={blindRunning} onChange={(e) => setEqOn(e.target.checked)} /> EQ active</label>
-        <span className="undo-group" role="group" aria-label="History">
-          <button onClick={onUndo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
-          <button onClick={onRedo} disabled={!canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
-        </span>
-      </div>
+      <Card
+        title="EQ"
+        actions={(
+          <>
+            <label className="chk"><input type="checkbox" checked={eqOn} disabled={blindRunning} onChange={(e) => setEqOn(e.target.checked)} /> EQ active</label>
+            <span className="undo-group" role="group" aria-label="History">
+              <button onClick={onUndo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+              <button onClick={onRedo} disabled={!canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
+            </span>
+          </>
+        )}
+      >
       <div className="row preamp-row">
         <label className="tb-inline" title="Negative pre-amp prevents clipping when filters boost. Auto = just enough to cancel the biggest boost.">
           Pre-amp
@@ -477,7 +482,9 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
           {curves.map((c) => <option key={c.id || c.name} value={c.name}>{c.name}</option>)}
         </select>
       </label>
+      </Card>
 
+      <Card title="AutoEQ">
       <div className="row autoeq">
         <select value={autoTarget} onChange={(e) => setAutoTarget(e.target.value)} aria-label="AutoEQ target">
           <option value="">AutoEQ target…</option>
@@ -563,7 +570,9 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
           Fit AutoEQ to {deviceConstraints.model || 'device'}: ≤{deviceConstraints.maxFilters ?? '?'} filters, ±{deviceConstraints.maxGain ?? '?'} dB{deviceConstraints.supportsLS ? '' : ', peaking only'}
         </label>
       )}
+      </Card>
 
+      <Card title="Filters">
       <div className="filters">
         {filters.length > 0 && (
           <div className="filter-row filter-head" aria-hidden="true">
@@ -604,6 +613,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
         <button onClick={exportGraphicEq} title="Single-line GraphicEQ for Wavelet / Equalizer APO">Export Wavelet</button>
         <button onClick={importEq}>Import EQ</button>
       </div>
+      </Card>
 
       {filters.some((f) => f.enabled !== false) && (() => {
         // Headroom: perbandingan pre-amp auto (selamat) vs semasa, + ramalan clipping untuk fail audio
@@ -622,8 +632,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
           )
         }
         return (
-          <div className="headroom">
-            <h3>Headroom</h3>
+          <Card title="Headroom" className="headroom">
             <table className="manage compare" aria-label="Pre-amp and clipping comparison">
               <thead><tr><th scope="col">Pre-amp</th><th scope="col">Value</th><th scope="col" title="Largest remaining boost at the filter peak">Net boost</th><th scope="col" title="Track peak + net boost, worst case">Predicted peak</th></tr></thead>
               <tbody>
@@ -638,7 +647,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
               </button>
             </div>
             <p className="hint">Worst case assumes the track is at its peak level exactly where the EQ boosts most.</p>
-          </div>
+          </Card>
         )
       })()}
 
@@ -656,8 +665,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
         )
       })()}
 
-      <div className="playback">
-        <h3>Audition</h3>
+      <Card title="Audition" className="playback">
         <div className="row">
           <select value={source} onChange={(e) => { stopAll(); setSource(e.target.value) }} aria-label="Audio source">
             <option value="pink">Pink noise</option>
@@ -720,7 +728,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
             <input type="range" min="-50" max="50" value={balance} onChange={(e) => setBalance(+e.target.value)} />
           </label>
         </div>
-      </div>
+      </Card>
       {status && <p className="status" role="status">{status}</p>}
     </div>
   )
