@@ -1,10 +1,14 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { HID_DEVICE_CONFIG, SERIAL_DEVICE_CONFIG, matchHidDevice, resolveConstraints } from './deviceConfig'
 import { warn } from './log'
+import { compareEq } from './eqCompare'
+import { calcPreamp } from './dsp'
+import { HANDLER_CAPS } from './deviceStatus'
+import { makeBackup } from './deviceBackup'
 import {
   FIIO, fiioParseGain, NUM_TO_TYPE, WP, WP_NUM_TYPE, KTM, MD,
   fiioGlobalGainPacket, fiioCountPacket, fiioFilterPacket, fiioSavePacket,
-  walkplayFilterPacket, walkplayGainPacket, WALKPLAY_COMMIT,
+  walkplayFilterPacket, walkplayGainPacket, WALKPLAY_COMMIT, NEUTRAL_FILTER, verifyReadback,
   KTM_CLEAR_PACKET, KTM_COMMIT_PACKET, ktmBandPackets, ktmPregainPacket,
   moondropFilterPacket, moondropCoeffPacket, moondropPregainPacket, MOONDROP_SAVE_PACKET,
   fosiFilterPacket, fosiSelectPacket, fosiApplyPacket, fosiCommitPacket, jdsCommand
@@ -225,13 +229,20 @@ function WalkplayExtras({ device, onLog }) {
   )
 }
 
-export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onConstraintsChange, onRegisterPush, onPushed }) {
+export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onConstraintsChange, onRegisterPush, onRegisterPull, onPushed, onNotify, onBackupSaved, autoBackup = true }) {
   const [connected, setConnected] = useState(null)
   const [status, setStatus] = useState('')
   const [slot, setSlot] = useState(-1)
   const [busy, setBusy] = useState(false)
   const devRef = useRef(null)
   const responseWaiter = useRef(null)
+  // Hasil Pull terakhir. `captureOnly` = baca tanpa mengubah penyunting (dipakai untuk sandaran sebelum Push).
+  const lastPulledRef = useRef(null)
+  const captureOnlyRef = useRef(false)
+  const emitPulled = (f) => {
+    lastPulledRef.current = f
+    if (!captureOnlyRef.current) onFiltersFromDevice(f)
+  }
 
   const wireListener = useCallback((event) => {
     const data = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength)
@@ -297,7 +308,8 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       devRef.current = { rawDevice: device, ...matched, constraints: resolveConstraints(matched.modelConfig) }
       const displayName = matched.model !== device.productName ? `${matched.model} (${device.productName})` : matched.model
       setConnected({ name: displayName, manufacturer: matched.manufacturer, constraints: devRef.current.constraints, slots: matched.modelConfig.availableSlots || [] })
-      if (onConstraintsChange) onConstraintsChange({ model: matched.model, ...devRef.current.constraints })
+      // productName/vid/pid: dipakai profil untuk padanan nama dongle & dalam fail sandaran
+      if (onConstraintsChange) onConstraintsChange({ model: matched.model, handler: matched.handler, productName: device.productName || '', vendorId: device.vendorId, productId: device.productId, ...devRef.current.constraints })
       setSlot(matched.modelConfig.firstWritableEQSlot ?? 0)
       setStatus(`Connected: ${displayName} (${matched.manufacturer})`)
     } catch (e) {
@@ -333,7 +345,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       const reader = port.readable.getReader()
       devRef.current = { rawDevice: port, writer, reader, ...matched, constraints: resolveConstraints(matched.modelConfig), serial: true }
       setConnected({ name: matched.model, manufacturer: matched.manufacturer, constraints: devRef.current.constraints, slots: matched.modelConfig.availableSlots || [{ id: 0, name: 'Custom EQ' }] })
-      if (onConstraintsChange) onConstraintsChange({ model: matched.model, ...devRef.current.constraints })
+      if (onConstraintsChange) onConstraintsChange({ model: matched.model, handler: matched.handler, serial: true, ...devRef.current.constraints })
       setSlot(matched.modelConfig.firstWritableEQSlot ?? 0)
       setStatus(`Connected: ${matched.model} via Serial`)
     } catch (e) {
@@ -438,9 +450,23 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       await sendReport(device, reportId, [FIIO.GET_H1, FIIO.GET_H2, 0, 0, FIIO.FILTER_COUNT, 0, 0, FIIO.END])
       await sleep(2500)
 
+      // peranti memberitahu bilangan filter (peqCount): minta semula yang hilang, dan jangan pulangkan hasil separuh (filter beralih slot)
+      const missingF = () => Array.from({ length: peqCount }, (_, i) => i).filter((i) => !filtersOut[i])
+      for (let round = 0; round < 2 && missingF().length; round++) {
+        for (const i of missingF()) {
+          await sendReport(device, reportId, [FIIO.GET_H1, FIIO.GET_H2, 0, 0, FIIO.FILTER_PARAMS, 1, i, 0, FIIO.END])
+          await sleep(60)
+        }
+        await sleep(900)
+      }
+      if (missingF().length) {
+        warn('fiio pull incomplete', new Error(`no answer for slot(s) ${missingF().map((i) => i + 1).join(', ')}`))
+        setStatus(`Pull incomplete — the dongle did not answer for slot ${missingF().map((i) => i + 1).join(', ')}. Nothing was changed; try again`)
+        return
+      }
       const got = filtersOut.filter(Boolean)
       if (got.length) {
-        onFiltersFromDevice(got)
+        emitPulled(got)
         setStatus(`Pulled ${got.length} filters from ${d.model}`)
       } else {
         setStatus('No filters received (device may be empty or timeout)')
@@ -457,10 +483,58 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
   // Setiap pushXxx menangkap ralatnya sendiri & papar status — jadi `push` dulu SENTIASA pulang true
   // ("✓ EQ applied to device" walaupun gagal). Kini handler menanda pushFailedRef bila gagal.
   const pushFailedRef = useRef(false)
-  const push = async () => {
+  // Baca EQ yang ada pada dongle TANPA mengubah penyunting. Pulang senarai penapis, atau null (gagal / kosong / tak boleh dibaca).
+  const pullForBackup = async () => {
+    const d = devRef.current
+    if (!d || d.serial || !(HANDLER_CAPS[d.handler] || {}).pull) return null
+    lastPulledRef.current = null
+    captureOnlyRef.current = true
+    try { await pull() } finally { captureOnlyRef.current = false }
+    const got = lastPulledRef.current
+    lastPulledRef.current = null
+    return got && got.length ? got : null
+  }
+  const saveBackup = async (d, current) => {
+    if (!window.api?.deviceBackupSave) return false
+    try {
+      const b = makeBackup({ model: d.model, productName: d.rawDevice?.productName, vendorId: d.rawDevice?.vendorId, productId: d.rawDevice?.productId, filters: current, preamp: calcPreamp(current), reason: 'before-push' })
+      await window.api.deviceBackupSave(d.model, JSON.stringify(b))
+      if (onBackupSaved) onBackupSaved()
+      return true
+    } catch (e) {
+      warn('device backup', e)
+      return false
+    }
+  }
+
+  // opts (pilihan): { automatic } = dicetus profil (tiada dialog; hasil dilapor melalui onNotify), { skipIfSame } = langkau jika dongle sudah ada EQ ini.
+  // Bila `autoBackup` hidup dan dongle boleh dibaca, EQ dongle yang sedia ada DISANDARKAN dahulu — tanpa sandaran, Push tak diteruskan (automatik) atau ditanya (manual).
+  // KUNCI operasi dongle: hanya satu Push/Pull/sandaran pada satu masa. Semakan `busy` (state React) lapuk dalam closure dan tidak
+  // menghalang dua operasi serentak (cth. Push automatik dari profil + Pulihan manual) — tulisan bercampur dan susunan filter rosak.
+  const lockRef = useRef(false)
+  const withLock = async (fn, onBusy) => {
+    if (lockRef.current) { if (onBusy) onBusy(); return undefined }
+    lockRef.current = true
+    try { return await fn() } finally { lockRef.current = false }
+  }
+  const normOpts = (o) => (o && typeof o === 'object' && !o.nativeEvent && !o.target ? o : {}) // butang menghantar event, bukan opsyen
+  const BUSY_MSG = 'Device is busy — wait for the current operation to finish'
+  const push = async (optsIn) => {
+    const opts = normOpts(optsIn)
+    const r = await withLock(() => pushRaw(opts), () => {
+      setStatus(BUSY_MSG)
+      if (opts.automatic && onNotify) onNotify('The dongle was busy, so the profile was not pushed to it')
+    })
+    return r === undefined ? false : r
+  }
+  const pullLocked = async () => { await withLock(pull, () => setStatus(BUSY_MSG)) }
+  const pullForBackupLocked = async () => {
+    const r = await withLock(pullForBackup, () => setStatus(BUSY_MSG))
+    return r === undefined ? null : r
+  }
+  const pushRaw = async (opts) => {
     const d = devRef.current
     if (!d) return false
-    if (busy) { setStatus('Device is busy — wait for the current operation to finish'); return false } // elak dua push bertindih (butang "Apply to device" di tab EQ tak disabled)
     // Protokol peranti hanya mengenali PK/LSQ/HSQ. Tanpa semakan ini, filter LP/HP/notch ditulis senyap sebagai PK
     // (TYPE_TO_NUM[...] ?? 0) — menulis penapis yang salah ke perkakasan.
     const unsupported = filters.filter((f) => f.enabled !== false && !['PK', 'LSQ', 'HSQ'].includes(f.type))
@@ -483,8 +557,59 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       return false
     }
     try {
-      await fn()
-      const ok = !pushFailedRef.current
+      const want = filters.filter((f) => f.enabled !== false).slice(0, d.constraints?.maxFilters ?? 10)
+      const canRead = !d.serial && !!(HANDLER_CAPS[d.handler] || {}).pull
+      let backedUp = false
+      if (canRead && (autoBackup || opts.skipIfSame)) {
+        setStatus('Reading the dongle’s current EQ…')
+        const current = await pullForBackup()
+        if (opts.skipIfSame && current && compareEq({ filters: current, preamp: 0 }, { filters: want, preamp: 0 }).inSync) {
+          const msg = 'The dongle already holds this EQ — nothing to push'
+          setStatus(msg)
+          if (opts.automatic && onNotify) onNotify(msg)
+          return true
+        }
+        if (autoBackup) {
+          if (current && (await saveBackup(d, current))) {
+            backedUp = true
+          } else if (opts.automatic) {
+            const msg = 'Could not back up the dongle’s current EQ, so the profile was NOT pushed to it'
+            setStatus(msg)
+            if (onNotify) onNotify(msg)
+            return false
+          } else if (!window.confirm('The dongle’s current EQ could not be read, so it cannot be backed up first (it may simply be empty).\n\nPush anyway and overwrite whatever it holds?')) {
+            setStatus('Push cancelled — nothing was written to the dongle')
+            return false
+          }
+        }
+      }
+      // Tulis, kemudian BACA SEMULA dan sahkan (sehingga 3 percubaan). Satu tulisan boleh hilang senyap — dulu push dilapor
+      // berjaya walaupun satu slot tak berubah. Peranti yang tak boleh dibaca semula tidak dapat disahkan.
+      let ok = false
+      let verified = canRead ? false : null
+      let badSlots = []
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        pushFailedRef.current = false
+        await fn()
+        ok = !pushFailedRef.current
+        if (!ok || !canRead) break
+        setStatus(attempt === 1 ? 'Verifying — reading the dongle back…' : `Verifying again (attempt ${attempt})…`)
+        const after = await pullForBackup()
+        badSlots = after ? verifyReadback(want, after) : [-1]
+        if (!badSlots.length) { verified = true; break }
+        warn('device push verify', new Error(`attempt ${attempt}: ${after ? `slot(s) ${badSlots.map((i) => i + 1).join(', ')} differ` : 'could not read back'}`))
+      }
+      if (ok && verified === false) {
+        ok = false
+        pushFailedRef.current = true
+        setStatus(badSlots[0] === -1
+          ? 'Pushed, but the dongle could not be read back to verify it — check with Pull'
+          : `Push NOT verified — slot ${badSlots.map((i) => i + 1).join(', ')} still differs after 3 attempts. Pull to see what the dongle holds, or try again`)
+      } else if (ok && canRead) {
+        // mesej baharu (bukan tambah pada status lama: bacaan semula menulis ganti "Pushed …" dengan "Pulled …")
+        setStatus(`Pushed ${want.length} filters to ${d.model}${verified ? ' — verified by reading it back' : ''}${backedUp ? ' — previous dongle EQ backed up' : ''}`)
+      }
+      if (opts.automatic && onNotify) onNotify(ok ? `Dongle updated: ${want.length} filters pushed to ${d.model}${backedUp ? ' (previous EQ backed up)' : ''}` : 'Pushing the profile to the dongle failed — see the Device tab')
       if (ok && onPushed) {
         // apa yang SEBENARNYA dihantar: filter aktif dipotong kepada had peranti — dipakai untuk status sinkron
         onPushed({ model: d.model, filters: filters.filter((f) => f.enabled !== false).slice(0, d.constraints?.maxFilters ?? 10), preamp: preamp || 0 })
@@ -493,6 +618,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
     } catch (e) {
       warn('device push', e)
       setStatus(`Push failed: ${e.message}`)
+      if (opts.automatic && onNotify) onNotify(`Pushing the profile to the dongle failed: ${e.message}`)
       return false
     }
   }
@@ -501,8 +627,13 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
   const pushFnRef = useRef(null)
   pushFnRef.current = push
   useEffect(() => {
-    if (onRegisterPush) onRegisterPush(() => pushFnRef.current?.() ?? false)
+    if (onRegisterPush) onRegisterPush((opts) => pushFnRef.current?.(opts) ?? false)
   }, [onRegisterPush])
+  const pullBackupRef = useRef(null)
+  pullBackupRef.current = pullForBackupLocked
+  useEffect(() => {
+    if (onRegisterPull) onRegisterPull(() => pullBackupRef.current?.() ?? null)
+  }, [onRegisterPull])
 
   // Device dicabut: dulu UI kekal "Connected" dan setiap Push gagal dengan ralat samar.
   useEffect(() => {
@@ -620,7 +751,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
         await sleep(30)
       }
       responseWaiter.current = null
-      onFiltersFromDevice(out)
+      emitPulled(out)
       setStatus(`Pulled ${out.length} filters from ${d.model}`)
     } catch (e) {
       setStatus(`KT Micro pull failed: ${e.message}`)
@@ -669,18 +800,29 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       const maxF = d.constraints?.maxFilters ?? d.modelConfig.maxFilters ?? 8
       const out = []
       for (let i = 0; i < maxF; i++) {
-        const p = new Promise((resolve) => {
-          const timer = setTimeout(() => { responseWaiter.current = null; resolve(null) }, 1000)
-          responseWaiter.current = (data) => {
-            if (data[1] === 0x09 && data[4] === i) {
-              clearTimeout(timer)
-              responseWaiter.current = null
-              resolve(data)
+        // sehingga 3 percubaan setiap slot — balasan yang hilang dulu melangkau slot senyap dan menggeser filter selepasnya
+        let data = null
+        for (let attempt = 0; attempt < 3 && !data; attempt++) {
+          const p = new Promise((resolve) => {
+            const timer = setTimeout(() => { responseWaiter.current = null; resolve(null) }, 1000)
+            responseWaiter.current = (resp) => {
+              if (resp[1] === 0x09 && resp[4] === i) {
+                clearTimeout(timer)
+                responseWaiter.current = null
+                resolve(resp)
+              }
             }
-          }
-        })
-        await sendReport(device, WP.REPORT_ID, [MD.READ, 0x09, 0x18, 0x00, i, 0x00])
-        const data = await p
+          })
+          await sendReport(device, WP.REPORT_ID, [MD.READ, 0x09, 0x18, 0x00, i, 0x00])
+          data = await p
+        }
+        if (!data) {
+          responseWaiter.current = null
+          warn('moondrop pull incomplete', new Error(`no answer for slot ${i + 1}`))
+          setStatus(`Pull incomplete — the dongle did not answer for slot ${i + 1}. Nothing was changed; try again`)
+          setBusy(false)
+          return
+        }
         if (data && data.length >= 34) {
           const freq = data[27] | (data[28] << 8)
           let qRaw = data[29] | (data[30] << 8)
@@ -693,7 +835,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
         await sleep(50)
       }
       responseWaiter.current = null
-      onFiltersFromDevice(out)
+      emitPulled(out)
       setStatus(`Pulled ${out.length} filters from ${d.model}`)
     } catch (e) {
       setStatus(`Moondrop pull failed: ${e.message}`)
@@ -760,8 +902,10 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       const n = Math.min(active.length, maxFilters)
       const defaultSlot = mc.firstWritableEQSlot ?? 101
 
-      for (let i = 0; i < n; i++) {
-        await sendReport(device, WP.REPORT_ID, walkplayFilterPacket(i, active[i], mc, defaultSlot))
+      // Tulis SEMUA slot: yang tak digunakan diisi filter neutral (gandaan 0). WalkPlay tiada paket "bilangan filter", jadi slot yang
+      // tak ditulis kekal dengan filter lama dan terus aktif.
+      for (let i = 0; i < maxFilters; i++) {
+        await sendReport(device, WP.REPORT_ID, walkplayFilterPacket(i, i < n ? active[i] : NEUTRAL_FILTER, mc, defaultSlot))
         await sleep(20)
       }
       await sleep(100)
@@ -811,18 +955,30 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
         filtersOut[idx] = { type, freq, q, gain, enabled: !!(freq || q || gain) }
       }
 
+      const askSlot = (i) => sendReport(device, WP.REPORT_ID, [WP.READ, WP.CMD.PEQ_VALUES, 0x00, 0x00, i, WP.END])
+      const missingSlots = () => Array.from({ length: maxFilters }, (_, i) => i).filter((i) => !filtersOut[i])
+      // Satu balasan yang hilang dulu dibuang senyap (`filter(Boolean)`), lalu filter selepasnya beralih satu slot dan Push
+      // seterusnya menulis susunan yang salah. Kini: tunggu semua slot, minta semula yang hilang, dan JANGAN pulangkan hasil separuh.
+      const waitAll = async (ms) => { for (let t = 0; t < ms && missingSlots().length; t += 100) await sleep(100) }
       for (let i = 0; i < maxFilters; i++) {
-        await sendReport(device, WP.REPORT_ID, [WP.READ, WP.CMD.PEQ_VALUES, 0x00, 0x00, i, WP.END])
+        await askSlot(i)
         await sleep(50)
       }
-      await sleep(1500)
-
-      const got = filtersOut.filter(Boolean)
-      if (got.length) {
-        onFiltersFromDevice(got)
-        setStatus(`Pulled ${got.length} filters from ${d.model}`)
-      } else {
+      await waitAll(1500)
+      for (let round = 0; round < 3 && missingSlots().length; round++) {
+        for (const i of missingSlots()) { await askSlot(i); await sleep(60) }
+        await waitAll(800)
+      }
+      const missing = missingSlots()
+      if (missing.length === maxFilters) {
         setStatus('No filters received (timeout)')
+      } else if (missing.length) {
+        warn('walkplay pull incomplete', new Error(`no answer for slot(s) ${missing.map((i) => i + 1).join(', ')}`))
+        setStatus(`Pull incomplete — the dongle did not answer for slot ${missing.map((i) => i + 1).join(', ')}. Nothing was changed; try again`)
+      } else {
+        const got = filtersOut.slice(0, maxFilters)
+        emitPulled(got)
+        setStatus(`Pulled ${got.length} filters from ${d.model}`)
       }
     } catch (e) {
       setStatus(`Pull failed: ${e.message}`)
@@ -886,7 +1042,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
           )}
           <div className="row">
             <button className="primary" disabled={busy} onClick={push}>{busy ? '…' : '⬆ Push to device'}</button>
-            <button disabled={busy} onClick={pull}>⬇ Pull from device</button>
+            <button disabled={busy} onClick={pullLocked}>⬇ Pull from device</button>
           </div>
           <p className="hint">Push writes {Math.min(filters.filter((f) => f.enabled !== false).length, connected.constraints?.maxFilters ?? 10)} filters + pre-amp {(preamp || 0).toFixed(1)} dB to the device DSP.</p>
 

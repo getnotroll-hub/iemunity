@@ -463,7 +463,28 @@ export const ROWS = [
   ['Target data not found', 'Data sasaran tidak dijumpai', 'Data target tidak ditemukan', '未找到目标数据'],
   ['Using the basic audio engine — shelf filters may sound slightly different from the graph', 'Menggunakan enjin audio asas — penapis shelf mungkin kedengaran sedikit berbeza daripada graf', 'Memakai mesin audio dasar — filter shelf mungkin terdengar sedikit berbeda dari grafik', '正在使用基础音频引擎——搁架滤波器听起来可能与图表略有不同'],
   ['Decoding track…', 'Menyahkod trek…', 'Mendekode trek…', '正在解码曲目…'],
-  ['Load an audio track first', 'Muatkan trek audio dahulu', 'Muat trek audio dulu', '请先加载音频曲目']
+  ['Load an audio track first', 'Muatkan trek audio dahulu', 'Muat trek audio dulu', '请先加载音频曲目'],
+  // ── sandaran dongle / profil → dongle ──
+  ['Dongle backup', 'Sandaran dongle', 'Cadangan dongle', '设备备份'],
+  ['Back up the dongle’s EQ automatically before every Push', 'Sandarkan EQ dongle secara automatik sebelum setiap Push', 'Cadangkan EQ dongle secara otomatis sebelum setiap Push', '每次推送前自动备份设备中的 EQ'],
+  ['This dongle cannot be read back, so its EQ cannot be backed up automatically', 'Dongle ini tidak boleh dibaca semula, jadi EQ-nya tidak boleh disandarkan secara automatik', 'Dongle ini tidak bisa dibaca kembali, sehingga EQ-nya tidak dapat dicadangkan otomatis', '此设备无法回读，因此无法自动备份其 EQ'],
+  ['⬇ Back up dongle EQ to file…', '⬇ Sandarkan EQ dongle ke fail…', '⬇ Cadangkan EQ dongle ke file…', '⬇ 将设备 EQ 备份到文件…'],
+  ['⬆ Restore from file…', '⬆ Pulihkan daripada fail…', '⬆ Pulihkan dari file…', '⬆ 从文件恢复…'],
+  ['This dongle cannot be read back', 'Dongle ini tidak boleh dibaca semula', 'Dongle ini tidak bisa dibaca kembali', '此设备无法回读'],
+  ['Automatic backups (newest first)', 'Sandaran automatik (terbaru dahulu)', 'Cadangan otomatis (terbaru dulu)', '自动备份（最新在前）'],
+  ['Write this backup to the connected dongle', 'Tulis sandaran ini ke dongle yang disambungkan', 'Tulis cadangan ini ke dongle yang terhubung', '将此备份写入已连接的设备'],
+  ['Open backup folder', 'Buka folder sandaran', 'Buka folder cadangan', '打开备份文件夹'],
+  ['No automatic backups yet. One is made each time you Push to a dongle that can be read back.', 'Belum ada sandaran automatik. Satu dibuat setiap kali anda Push ke dongle yang boleh dibaca semula.', 'Belum ada cadangan otomatis. Satu dibuat setiap kali Anda Push ke dongle yang bisa dibaca kembali.', '暂无自动备份。每次向可回读的设备推送时都会生成一份。'],
+  ['Dongle', 'Dongle', 'Dongle', '设备'],
+  ['Also write this EQ to the connected dongle when the profile loads (the dongle\'s current EQ is backed up first, and nothing is written if it already holds this EQ)', 'Tulis juga EQ ini ke dongle yang disambungkan apabila profil dimuatkan (EQ dongle semasa disandarkan dahulu, dan tiada apa ditulis jika ia sudah mempunyai EQ ini)', 'Tulis juga EQ ini ke dongle yang terhubung saat profil dimuat (EQ dongle saat ini dicadangkan dulu, dan tidak ada yang ditulis jika sudah berisi EQ ini)', '加载配置时也将此 EQ 写入已连接的设备（先备份设备当前 EQ；若设备已是该 EQ 则不写入）'],
+  ['Verifying — reading the dongle back…', 'Mengesahkan — membaca semula dongle…', 'Memverifikasi — membaca kembali dongle…', '正在验证——回读设备…'],
+  ['Pushed, but the dongle could not be read back to verify it — check with Pull', 'Ditolak, tetapi dongle tidak dapat dibaca semula untuk disahkan — semak dengan Pull', 'Terkirim, tetapi dongle tidak bisa dibaca kembali untuk diverifikasi — periksa dengan Pull', '已推送，但无法回读设备进行验证——请用“读取”检查'],
+  ['Reading the dongle’s current EQ…', 'Membaca EQ semasa dongle…', 'Membaca EQ dongle saat ini…', '正在读取设备当前的 EQ…'],
+  ['The dongle already holds this EQ — nothing to push', 'Dongle sudah mempunyai EQ ini — tiada apa untuk ditolak', 'Dongle sudah berisi EQ ini — tidak ada yang perlu dikirim', '设备已是此 EQ——无需推送'],
+  ['Push cancelled — nothing was written to the dongle', 'Push dibatalkan — tiada apa ditulis ke dongle', 'Push dibatalkan — tidak ada yang ditulis ke dongle', '已取消推送——未向设备写入任何内容'],
+  ['Could not back up the dongle’s current EQ, so the profile was NOT pushed to it', 'EQ semasa dongle tidak dapat disandarkan, jadi profil TIDAK ditolak ke dongle', 'EQ dongle saat ini tidak dapat dicadangkan, sehingga profil TIDAK dikirim ke dongle', '无法备份设备当前的 EQ，因此配置未推送到设备'],
+  ['Pushing the profile to the dongle failed — see the Device tab', 'Menolak profil ke dongle gagal — lihat tab Peranti', 'Mengirim profil ke dongle gagal — lihat tab Perangkat', '向设备推送配置失败——请查看“设备”标签'],
+  ['Could not read the dongle’s EQ (it may be empty, or this dongle cannot be read back)', 'Tidak dapat membaca EQ dongle (mungkin kosong, atau dongle ini tidak boleh dibaca semula)', 'Tidak dapat membaca EQ dongle (mungkin kosong, atau dongle ini tidak bisa dibaca kembali)', '无法读取设备的 EQ（可能为空，或此设备无法回读）']
 ]
 
 // ── corak mesej dinamik: [regex (sumber), ms, id, zh]; $1.. ialah tangkapan (nama model, nombor, dll. — tidak diterjemah) ──
@@ -555,5 +576,18 @@ export const PATTERN_ROWS = [
   ['^Score (\\d+) out of 100$', 'Skor $1 daripada 100', 'Skor $1 dari 100', '得分 $1 / 100'],
   ['^(\\d+)–(\\d+) Hz: (above|below) target by (.+) dB$', '$1–$2 Hz: $3 sasaran sebanyak $4 dB', '$1–$2 Hz: $3 target sebesar $4 dB', '$1–$2 Hz：$3目标 $4 dB'],
   ['^Frequency response graph, (\\d+) curve.*$', 'Graf sambutan frekuensi, $1 lengkung. Tatal untuk zum, seret untuk alih, klik kanan untuk pilihan.', 'Grafik respons frekuensi, $1 kurva. Gulir untuk zoom, seret untuk geser, klik kanan untuk opsi.', '频率响应图，$1 条曲线。滚轮缩放，拖动平移，右键查看选项。'],
+  ['^Pushed (\\d+) filters to (.+?) — verified by reading it back — previous dongle EQ backed up$', '$1 penapis ditolak ke $2 — disahkan dengan baca semula — EQ dongle sebelumnya disandarkan', '$1 filter dikirim ke $2 — diverifikasi dengan membaca kembali — EQ dongle sebelumnya dicadangkan', '已向 $2 推送 $1 个滤波器——已回读验证——设备此前的 EQ 已备份'],
+  ['^Pushed (\\d+) filters to (.+?) — verified by reading it back$', '$1 penapis ditolak ke $2 — disahkan dengan baca semula', '$1 filter dikirim ke $2 — diverifikasi dengan membaca kembali', '已向 $2 推送 $1 个滤波器——已回读验证'],
+  ['^Verifying again \\(attempt (\\d+)\\)…$', 'Mengesahkan semula (percubaan $1)…', 'Memverifikasi lagi (percobaan $1)…', '再次验证（第 $1 次尝试）…'],
+  ['^Push NOT verified — slot (.+?) still differs after 3 attempts\\. .*$', 'Push TIDAK disahkan — slot $1 masih berbeza selepas 3 percubaan. Tarik untuk lihat apa yang dongle pegang, atau cuba lagi.', 'Push TIDAK terverifikasi — slot $1 masih berbeda setelah 3 percobaan. Tarik untuk melihat isi dongle, atau coba lagi.', '推送未通过验证——3 次尝试后槽位 $1 仍不一致。请读取查看设备内容，或重试。'],
+  ['^Pull incomplete — the dongle did not answer for slot (.+?)\\. Nothing was changed; try again$', 'Pull tidak lengkap — dongle tidak menjawab untuk slot $1. Tiada apa diubah; cuba lagi', 'Pull tidak lengkap — dongle tidak menjawab untuk slot $1. Tidak ada yang diubah; coba lagi', '读取不完整——设备未响应槽位 $1。未做任何更改；请重试'],
+  ['^Pushed (\\d+) filters to (.+?) — previous dongle EQ backed up$', '$1 penapis ditolak ke $2 — EQ dongle sebelumnya telah disandarkan', '$1 filter dikirim ke $2 — EQ dongle sebelumnya telah dicadangkan', '已向 $2 推送 $1 个滤波器——设备此前的 EQ 已备份'],
+  ['^Dongle updated: (\\d+) filters pushed to (.+?) \\(previous EQ backed up\\)$', 'Dongle dikemas kini: $1 penapis ditolak ke $2 (EQ sebelumnya disandarkan)', 'Dongle diperbarui: $1 filter dikirim ke $2 (EQ sebelumnya dicadangkan)', '设备已更新：向 $2 推送了 $1 个滤波器（此前的 EQ 已备份）'],
+  ['^Dongle updated: (\\d+) filters pushed to (.+)$', 'Dongle dikemas kini: $1 penapis ditolak ke $2', 'Dongle diperbarui: $1 filter dikirim ke $2', '设备已更新：向 $2 推送了 $1 个滤波器'],
+  ['^Pushing the profile to the dongle failed: (.+)$', 'Menolak profil ke dongle gagal: $1', 'Mengirim profil ke dongle gagal: $1', '向设备推送配置失败：$1'],
+  ['^Profile “(.+)” loaded(.*) — checking the dongle…$', 'Profil “$1” dimuatkan$2 — menyemak dongle…', 'Profil “$1” dimuat$2 — memeriksa dongle…', '配置“$1”已加载$2——正在检查设备…'],
+  ['^Profile “(.+)” loaded(.*) \\(dongle not connected, so it was not pushed\\)$', 'Profil “$1” dimuatkan$2 (dongle tidak disambung, jadi tidak ditolak)', 'Profil “$1” dimuat$2 (dongle tidak terhubung, jadi tidak dikirim)', '配置“$1”已加载$2（设备未连接，因此未推送）'],
+  ['^Dongle EQ saved to file \\((\\d+) filters\\)$', 'EQ dongle disimpan ke fail ($1 penapis)', 'EQ dongle disimpan ke file ($1 filter)', '设备 EQ 已保存到文件（$1 个滤波器）'],
+  ['^Backup loaded into the editor \\((\\d+) filters\\) — connect the dongle, then Push to write it$', 'Sandaran dimuatkan ke penyunting ($1 penapis) — sambung dongle, kemudian Push untuk menulisnya', 'Cadangan dimuat ke editor ($1 filter) — hubungkan dongle, lalu Push untuk menuliskannya', '备份已载入编辑器（$1 个滤波器）——连接设备后点击推送即可写入'],
   ['^Smoothing$', 'Pelicinan', 'Perataan', '平滑']
 ]
