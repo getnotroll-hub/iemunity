@@ -193,6 +193,11 @@ const dup = await ev(`window.api.squigSiteAdd('https://aftersound.squig.link/').
 ok('built-in site is not added twice', /already in the list/.test(dup), dup)
 ok('extra-site list starts empty in a fresh profile', JSON.stringify(await ev(`window.api.squigSitesList()`)) === '[]')
 
+// The pinned connection really reaches a public HTTPS host: the server must answer (a phone-book error, not a network/DNS error)
+const live = await ev(`window.api.squigSiteAdd('https://squig.link/').then((r) => 'accepted:' + r.models + ' models', (e) => 'rejected: ' + e.message)`)
+ok('pinned fetch reaches a public https host and reads its phone book', /^accepted:\d+ models/.test(live), live)
+await ev(`window.api.squigSiteRemove('squig-link').then(() => 1)`)
+
 // ── J. final: no new errors ──
 ok('no NEW CSP violations after interaction', cspErrs().length === cspBaseline0 + 1, JSON.stringify(cspErrs().map((e) => e.params.entry?.text || '')).slice(0, 300))
 ok('no uncaught exceptions after interaction', excs().length === 0, JSON.stringify(excs().map((e) => e.params.exceptionDetails.text + ' ' + (e.params.exceptionDetails.exception?.description || '')).slice(0, 3)).slice(0, 600))

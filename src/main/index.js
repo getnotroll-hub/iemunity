@@ -3,6 +3,7 @@ import { join, dirname, basename } from 'path'
 import fs from 'fs'
 import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels } from './parsers'
 import { lookup as dnsLookup } from 'dns/promises'
+import https from 'node:https'
 import { isPrivateAddress } from './net'
 
 // Log amaran/ralat ke konsol DAN fail (userData/iemunity.log, dipusing pada 512 KB) — dulu banyak kegagalan ditelan senyap
@@ -59,18 +60,56 @@ const BROWSER_HEADERS = {
 // fetch dengan timeout — tanpa ini, network yang tergantung akan bekukan "Loading database" selamanya
 const fetchT = (url, opts = {}, ms = 20000) => fetch(url, { ...opts, signal: AbortSignal.timeout(ms) })
 
-// ── Laman tersuai (dimasukkan pengguna): hanya alamat AWAM. Nama hos diselesaikan dahulu dan semua alamat yang
-// dipulangkan diperiksa; redirect TIDAK diikuti (redirect: 'error'), supaya laman awam tak boleh mengalih ke intranet.
-async function assertPublicUrl(urlStr) {
-  const u = new URL(urlStr)
-  if (u.protocol !== 'https:') throw new Error('Only https sites are allowed')
-  const addrs = await dnsLookup(u.hostname, { all: true })
-  if (!addrs.length || addrs.some((a) => isPrivateAddress(a.address))) throw new Error('That address points to a private network')
-  return u
-}
-async function fetchPublic(urlStr, opts = {}, ms = 20000) {
-  await assertPublicUrl(urlStr)
-  return fetch(urlStr, { ...opts, redirect: 'error', signal: AbortSignal.timeout(ms) })
+// ── Laman tersuai (dimasukkan pengguna): hanya alamat AWAM. Lihat fetchPublic di bawah. ──
+// Sambungan DIPIN: nama hos diselesaikan sekali, semua alamatnya diperiksa, dan sambungan dibuat ke alamat yang sudah
+// disahkan (opsyen lookup). Jadi DNS tak boleh ditukar antara pengesahan dan sambungan (DNS rebinding). TLS tetap guna
+// nama hos asal untuk SNI dan pengesahan sijil. Redirect tidak diikuti; respons dihadkan 8 MB.
+function fetchPublic(urlStr, opts = {}, ms = 20000) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const u = new URL(urlStr)
+      if (u.protocol !== 'https:') throw new Error('Only https sites are allowed')
+      const addrs = await dnsLookup(u.hostname, { all: true })
+      if (!addrs.length || addrs.some((a) => isPrivateAddress(a.address))) throw new Error('That address points to a private network')
+      const pin = addrs[0]
+      const req = https.request({
+        hostname: u.hostname,
+        port: u.port || 443,
+        path: u.pathname + u.search,
+        method: 'GET',
+        headers: opts.headers || {},
+        timeout: ms,
+        lookup: (_host, o, cb) => (o && o.all ? cb(null, [{ address: pin.address, family: pin.family }]) : cb(null, pin.address, pin.family))
+      }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400) {
+          res.resume()
+          return reject(new Error('Redirects are not followed for extra sites'))
+        }
+        const chunks = []
+        let size = 0
+        res.on('data', (c) => {
+          size += c.length
+          if (size > 8 * 1024 * 1024) { req.destroy(new Error('Response too large')); return }
+          chunks.push(c)
+        })
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf-8')
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode,
+            text: async () => text,
+            json: async () => JSON.parse(text)
+          })
+        })
+        res.on('error', reject)
+      })
+      req.on('timeout', () => req.destroy(new Error('timed out')))
+      req.on('error', reject)
+      req.end()
+    } catch (e) {
+      reject(e)
+    }
+  })
 }
 
 // sumber yang gagal di-refresh (offline) — dilaporkan ke renderer selepas Refresh

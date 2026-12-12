@@ -23,3 +23,20 @@ describe('isPrivateAddress', () => {
     expect(isPrivateAddress('not-an-ip')).toBe(true)
   })
 })
+
+describe('isPrivateAddress: IPv6 and embedded IPv4 (review findings)', () => {
+  it('blocks NAT64, 6to4, Teredo, documentation and IPv4-compatible forms', () => {
+    for (const ip of ['64:ff9b::1.2.3.4', '64:ff9b::808:808', '64:ff9b:1::1', '2002::1', '2002:c0a8:101::1', '2001::1', '2001:db8::1', '::1.2.3.4', '100::1', '3fff::1', '4000::1', '8000::1'])
+      expect(isPrivateAddress(ip), ip).toBe(true)
+  })
+  it('blocks mapped private IPv4 and allows mapped public IPv4', () => {
+    expect(isPrivateAddress('::ffff:10.0.0.5')).toBe(true)
+    expect(isPrivateAddress('::ffff:169.254.169.254')).toBe(true)
+    expect(isPrivateAddress('::ffff:8.8.4.4')).toBe(false)
+  })
+  it('allows ordinary global unicast IPv6', () => {
+    expect(isPrivateAddress('2606:4700::1111')).toBe(false)
+    expect(isPrivateAddress('2001:4860:4860::8888')).toBe(false)
+    expect(isPrivateAddress('2a00:1450:4001::200e')).toBe(false)
+  })
+})
