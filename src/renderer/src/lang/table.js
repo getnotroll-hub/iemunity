@@ -465,6 +465,10 @@ export const ROWS = [
   ['Decoding track…', 'Menyahkod trek…', 'Mendekode trek…', '正在解码曲目…'],
   ['Load an audio track first', 'Muatkan trek audio dahulu', 'Muat trek audio dulu', '请先加载音频曲目'],
   // ── sandaran dongle / profil → dongle ──
+  ['Extra measurement sites', 'Laman ukuran tambahan', 'Situs pengukuran tambahan', '额外测量站点'],
+  ['Add site', 'Tambah laman', 'Tambah situs', '添加站点'],
+  ['Site address', 'Alamat laman', 'Alamat situs', '站点地址'],
+  ['🌊 Export linear-phase FIR (WAV)', '🌊 Eksport FIR fasa linear (WAV)', '🌊 Ekspor FIR fase linear (WAV)', '🌊 导出线性相位 FIR (WAV)'],
   ['Unit Variance Compare', 'Banding Varians Unit', 'Bandingkan Variansi Unit', '个体差异对比'],
   ['Dongle sync', 'Segerak dongle', 'Sinkron dongle', '设备同步'],
   ['Band levels', 'Aras jalur', 'Level band', '频段电平'],

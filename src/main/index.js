@@ -159,12 +159,42 @@ const SQUIG_SITES = [
   { name: 'bedrock', url: 'https://bedrock.squig.link/', rig: '711' }
 ]
 
+// Laman squig.link TAMBAHAN yang dimasukkan pengguna (userData/custom-squig-sites.json). Hanya https awam, dan hanya
+// dimasukkan selepas buku telefon sebenarnya dimuat turun dan diparse.
+const CUSTOM_SITES_FILE = join(app.getPath('userData'), 'custom-squig-sites.json')
+function loadCustomSites() {
+  try {
+    const a = JSON.parse(fs.readFileSync(CUSTOM_SITES_FILE, 'utf-8'))
+    return Array.isArray(a) ? a.filter((s) => s && typeof s.url === 'string' && typeof s.name === 'string').slice(0, 20) : []
+  } catch (e) {
+    if (e.code !== 'ENOENT') logWarn('custom squig sites unreadable', e)
+    return []
+  }
+}
+function saveCustomSites(list) {
+  fs.writeFileSync(CUSTOM_SITES_FILE, JSON.stringify(list, null, 2), 'utf-8')
+}
+function allSquigSites() {
+  return [...SQUIG_SITES, ...loadCustomSites().map((s) => ({ name: s.name, url: s.url, rig: '711' }))]
+}
+function normaliseSiteUrl(raw) {
+  let u
+  try { u = new URL(String(raw || '').trim()) } catch (_) { throw new Error('Not a valid web address') }
+  if (u.protocol !== 'https:') throw new Error('Use an https:// address')
+  const h = u.hostname
+  // tolak alamat tempatan / IP / intranet — laman ini diambil dari PC pengguna
+  if (!h.includes('.') || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || /^[\d.]+$/.test(h) || h.includes(':')) {
+    throw new Error('Only public website addresses are allowed')
+  }
+  return `${u.origin}/`
+}
+
 let squigBooksCache = null
 
 async function getSquigBooks() {
   if (squigBooksCache) return squigBooksCache
   squigBooksCache = await Promise.all(
-    SQUIG_SITES.map(async (site) => {
+    allSquigSites().map(async (site) => {
       let book = null
       try {
         const r = await fetchT(site.url + 'data/phone_book.json', { headers: BROWSER_HEADERS })
@@ -636,6 +666,31 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
 
 ipcMain.handle('db-targets', () => loadTargets())
 
+// ── Laman squig.link tambahan ──
+ipcMain.handle('squig-sites-list', () => loadCustomSites())
+ipcMain.handle('squig-site-add', async (_e, rawUrl) => {
+  const url = normaliseSiteUrl(rawUrl)
+  const list = loadCustomSites()
+  if (list.some((s) => s.url === url) || SQUIG_SITES.some((s) => s.url === url)) throw new Error('That site is already in the list')
+  if (list.length >= 20) throw new Error('At most 20 extra sites')
+  const r = await fetchT(`${url}data/phone_book.json`, { headers: BROWSER_HEADERS })
+  if (!r.ok) throw new Error(`The site has no phone book (HTTP ${r.status})`)
+  const book = await r.json()
+  if (!Array.isArray(book) || !book.some((m) => m && Array.isArray(m.phones))) throw new Error('The phone book is not in the squig.link format')
+  const base = (new URL(url).hostname.replace(/\.squig\.link$/, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)) || 'site'
+  let name = base
+  for (let k = 2; list.some((s) => s.name === name) || SQUIG_SITES.some((s) => s.name === name); k++) name = `${base}-${k}`
+  list.push({ name, url })
+  saveCustomSites(list)
+  squigBooksCache = null
+  return { name, url, models: squigBookToModels(book).length }
+})
+ipcMain.handle('squig-site-remove', (_e, name) => {
+  saveCustomSites(loadCustomSites().filter((s) => s.name !== String(name)))
+  squigBooksCache = null
+  return true
+})
+
 // ── auto-update IPC ──
 // ── Sandaran EQ dongle (userData/device-backups/*.json) — dibuat automatik sebelum setiap Push ──
 const BACKUP_DIR = join(app.getPath('userData'), 'device-backups')
@@ -802,6 +857,17 @@ ipcMain.handle('save-text', async (_e, defaultName, data) => {
   })
   if (result.canceled || !result.filePath) return false
   fs.writeFileSync(result.filePath, data, 'utf-8')
+  return true
+})
+
+// Simpan fail binari (WAV FIR untuk Equalizer APO). Hanya .wav, saiz dihadkan.
+ipcMain.handle('save-binary', async (_e, defaultName, bytes) => {
+  const name = String(defaultName || 'fir.wav')
+  if (!/\.wav$/i.test(name)) throw new Error('Only .wav files can be saved this way')
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > 16 * 1024 * 1024) throw new Error('Invalid file data')
+  const result = await dialog.showSaveDialog({ defaultPath: name, filters: [{ name: 'WAV audio', extensions: ['wav'] }] })
+  if (result.canceled || !result.filePath) return false
+  fs.writeFileSync(result.filePath, Buffer.from(bytes))
   return true
 })
 

@@ -4,11 +4,18 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.4.4-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.5.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 ---
 
 ## 🆕 What's new
+
+**1.5.0**
+- **Device extras verified on hardware** — DAC filter, work mode, gain mode and mic gain on a CrinEar Protocol Max were read back, changed and restored (L/R balance has no read-back, so it stays unverified)
+- **Push refuses out-of-range gain** — a filter outside the device gain range now stops the push with a message instead of being written unchecked (the old warning said it would be clamped, but nothing clamped it)
+- **Linear-phase FIR export for Equalizer APO** — Tools → Export linear-phase FIR (WAV) writes a 4096-tap impulse response with the same magnitude as the EQ (checked within 0.5 dB, 40 Hz–15 kHz). Load it with a `Convolution: iemunity-fir.wav` line in config.txt. Not yet tried in Equalizer APO itself
+- **Extra squig.link-style sites** — Library → Extra measurement sites: add an https address; it is checked for a real phone book before it is saved. Private, local and IP addresses are refused
+- **Unused `protocol/` folder removed** (kept in git history)
 
 **1.4.4** — AutoEQ now uses the connected dongle's band count by default. Before, the *Filters* slider stayed at 8 even on a 10-band dongle, so AutoEQ made 8 filters after you had pulled 10. The slider follows the dongle when it connects and can still be lowered. AutoEQ may return fewer filters than the slider when the remaining error is already small.
 
@@ -229,6 +236,7 @@ npm run dev      # development with hot reload
 npm run build    # production build
 npm test         # unit tests (vitest)
 npm run check:sources   # live check that Crinacle / squig.link / AutoEq data formats still parse
+npm run e2e      # end-to-end smoke test of the built app (Windows; temp folders only, never a real APO install)
 npm run lint     # ESLint (undefined identifiers and JSX)
 npm run dist     # build installer (.exe)
 ```
@@ -237,7 +245,7 @@ npm run dist     # build installer (.exe)
 
 **CI:** every pull request runs lint, tests and a build ([workflow](.github/workflows/ci.yml)). A weekly [data-source check](.github/workflows/sources.yml) parses real measurements from every source with the app's own parsers.
 
-**Code map:** `src/main` (Electron main: data fetching, Equalizer APO, tray, updater) · `src/renderer/src` (React UI; `hooks/` and `components/` hold the pieces split out of `App.jsx`; `devicePackets.js` builds the dongle packets; `lang/table.js` is the single translation table) · `protocol/` is an unused reference copy of the upstream devicePEQ handlers — the app's device code is `DevicePanel.jsx` + `devicePackets.js`.
+**Code map:** `src/main` (Electron main: data fetching, Equalizer APO, tray, updater) · `src/renderer/src` (React UI; `hooks/` and `components/` hold the pieces split out of `App.jsx`; `devicePackets.js` builds the dongle packets; `lang/table.js` is the single translation table) · the device protocols live in `DevicePanel.jsx` + `devicePackets.js` (the earlier unused `protocol/` copy was removed; it is still in git history).
 
 **Releases:** bump `version` in `package.json`, merge to `main`, then push a tag:
 

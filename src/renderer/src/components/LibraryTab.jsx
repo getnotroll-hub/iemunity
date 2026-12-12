@@ -4,6 +4,7 @@ import Collection from '../Collection'
 import ProfilesPanel from './ProfilesPanel'
 import RigCompPanel from './RigCompPanel'
 import SettingsPanel from './SettingsPanel'
+import CustomSquigSites from './CustomSquigSites'
 import { LANGS } from '../i18n'
 
 // Tab "Library" — dipecahkan daripada App.jsx. Semua state/tindakan dihantar melalui satu objek `c` (konteks) supaya
@@ -186,6 +187,10 @@ export default function LibraryTab({ c }) {
           <button onClick={db.clearMeasurementCache}>Clear measurement cache</button>
         </div>
         <p className="hint">Refresh re-fetches crinacle + squig.link phone books (new IEM/models). Measurement cache only re-downloads when a model is opened again.</p>
+      </Card>
+
+      <Card title={t('Extra measurement sites')}>
+        <CustomSquigSites onChanged={db.reloadIndex} />
       </Card>
 
       <Card title={t('Favorites & Recents')}>

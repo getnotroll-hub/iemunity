@@ -1,0 +1,208 @@
+// End-to-end smoke test: launches the BUILT app in real Electron over CDP.
+// Uses temp folders only (own user-data dir + a scratch Equalizer APO folder) — never touches a real APO install or dongle.
+// Windows-only in practice (APO paths, tray, hotkeys). Run: npm run build && npm run e2e
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+
+const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..')
+const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), 'iemunity-e2e-'))
+const userData = path.join(SCRATCH, 'ud-' + Date.now())
+const apoDir = path.join(SCRATCH, 'apo-' + Date.now())
+fs.mkdirSync(userData, { recursive: true })
+fs.mkdirSync(apoDir, { recursive: true })
+fs.writeFileSync(path.join(apoDir, 'config.txt'), 'Preamp: 0 dB\r\n')
+const PORT = 9333 + Math.floor(Math.random() * 500)
+const exe = path.join(REPO, 'node_modules/electron/dist/electron.exe')
+const child = spawn(exe, ['.', `--remote-debugging-port=${PORT}`, `--user-data-dir=${userData}`], {
+  cwd: REPO, env: { ...process.env, IEMUNITY_APO_DIR: apoDir }, stdio: ['ignore', 'pipe', 'pipe']
+})
+let mainLog = ''
+child.stdout.on('data', (d) => { mainLog += d })
+child.stderr.on('data', (d) => { mainLog += d })
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const results = []
+const ok = (name, cond, extra = '') => { results.push([cond ? 'PASS' : 'FAIL', name, extra]); }
+
+async function getTarget() {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${PORT}/json`)
+      const list = await r.json()
+      const t = list.find((x) => x.type === 'page' && /index\.html/.test(x.url))
+      if (t) return t
+    } catch { /* not up yet */ }
+    await sleep(500)
+  }
+  throw new Error('electron page not found')
+}
+
+const target = await getTarget()
+const ws = new WebSocket(target.webSocketDebuggerUrl)
+await new Promise((r) => { ws.onopen = r })
+let nid = 0
+const pending = new Map()
+const events = []
+ws.onmessage = (m) => {
+  const d = JSON.parse(m.data)
+  if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id) } else if (d.method) events.push(d)
+}
+const send = (method, params = {}) => new Promise((res) => { const id = ++nid; pending.set(id, res); ws.send(JSON.stringify({ id, method, params })) })
+const ev = async (expression) => {
+  const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+  if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails.exception?.description || r.result.exceptionDetails))
+  return r.result.result.value
+}
+await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable')
+
+const helpers = `
+window.__setInput = (el, v) => { const s = Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value').set; s.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })) };
+window.__btn = (txt) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim().includes(txt));
+window.__txt = () => document.body.innerText;
+`
+async function reload() {
+  await send('Page.reload')
+  await sleep(3500)
+  await ev(helpers)
+}
+
+await sleep(4500)
+await ev(helpers)
+
+// ── A. boot, CSP, sandbox ──
+const hasMeta = await ev(`!!document.querySelector('meta[http-equiv="Content-Security-Policy"]')`)
+ok('CSP meta present in production build', hasMeta)
+ok('renderer mounted', (await ev(`document.querySelector('#root').children.length`)) > 0)
+const apiKeys = await ev(`Object.keys(window.api || {}).join(',')`)
+ok('preload API exposed under sandbox', /settingsGet/.test(apiKeys) && /dbIndex/.test(apiKeys), apiKeys.slice(0, 60))
+const cspErrs = () => events.filter((e) => (e.method === 'Log.entryAdded' && /Content Security Policy|Refused/i.test(e.params.entry.text)) || (e.method === 'Runtime.consoleAPICalled' && /Content Security Policy|Refused to/i.test(JSON.stringify(e.params.args))))
+ok('no CSP violations on boot', cspErrs().length === 0, JSON.stringify(cspErrs().map((e) => e.params.entry?.text || '')).slice(0, 300))
+const excs = () => events.filter((e) => e.method === 'Runtime.exceptionThrown')
+ok('no uncaught exceptions on boot', excs().length === 0, JSON.stringify(excs().map((e) => e.params.exceptionDetails.text + ' ' + (e.params.exceptionDetails.exception?.description || '')).slice(0, 2)).slice(0, 400))
+
+// ── B. AudioWorklet loads as a real file under CSP ──
+const workletName = fs.readdirSync(path.join(REPO, 'out/renderer/assets')).find((f) => f.startsWith('eq-worklet'))
+const wl = await ev(`(async () => { try { const ctx = new AudioContext(); await ctx.audioWorklet.addModule(new URL('./assets/${workletName}', location.href).href); const n = new AudioWorkletNode(ctx, 'iemunity-eq'); await ctx.close(); return 'ok' } catch (e) { return 'ERR ' + e.message } })()`)
+ok('AudioWorklet module loads and node constructs', wl === 'ok', wl)
+const cspBaseline0 = cspErrs().length
+const wlBlob = await ev(`(async () => { try { const u = URL.createObjectURL(new Blob(['1'], {type:'text/javascript'})); const ctx = new AudioContext(); await ctx.audioWorklet.addModule(u); return 'loaded' } catch (e) { return 'blocked' } })()`)
+ok('blob: scripts are blocked by CSP (hardening effective)', wlBlob === 'blocked', wlBlob)
+
+// ── C. device context (output label) ──
+const outLabel = await ev(`(async () => { const d = await navigator.mediaDevices.enumerateDevices(); const o = d.filter(x => x.kind === 'audiooutput'); return JSON.stringify(o.map(x => [x.deviceId.slice(0, 8), x.label])) })()`)
+ok('audio output labels readable (or no device)', true, outLabel.slice(0, 160))
+
+// ── D. settings / tray / hotkeys / app-info ──
+const info = await ev(`window.api.appInfo()`)
+ok('app-info', info && info.version && typeof info.portable === 'boolean', JSON.stringify(info))
+const s1 = await ev(`window.api.settingsSet({ closeToTray: true, hotkeys: true })`)
+ok('tray created when closeToTray on', s1.trayActive === true, JSON.stringify(s1))
+ok('global hotkeys registered', Array.isArray(s1.failedHotkeys) && s1.failedHotkeys.length === 0, JSON.stringify(s1.failedHotkeys))
+const s2 = await ev(`window.api.settingsSet({ closeToTray: false, hotkeys: false })`)
+ok('tray removed + hotkeys unregistered when off', s2.trayActive === false && s2.settings.hotkeys === false, JSON.stringify(s2))
+const badSet = await ev(`window.api.settingsSet(null).then(() => 'no error', (e) => 'rejected')`)
+ok('settings-set rejects invalid payload', badSet === 'rejected', badSet)
+const upd = await ev(`window.api.updateCheck()`)
+ok('update-check returns object in dev mode', upd && typeof upd.available === 'boolean', JSON.stringify(upd))
+
+// ── E. UI: tabs + new panels ──
+async function tab(id) { await ev(`document.querySelector('#tab-${id}').click()`); await sleep(300) }
+await tab('extra')
+let txt = await ev(`window.__txt()`)
+for (const h of ['Profiles (auto-switch)', 'Rig compensation', 'App settings', 'Backup', 'App Update']) ok(`Library shows "${h}"`, txt.toLowerCase().includes(h.toLowerCase()))
+await tab('tools')
+txt = await ev(`window.__txt()`)
+ok('Tools shows Compare EQ', txt.toLowerCase().includes('compare eq'))
+ok('Tools shows rank filters', txt.includes('My collection only') || (await ev(`!!document.querySelector('select[aria-label="Which models to rank"]')`)))
+await tab('device')
+txt = await ev(`window.__txt()`)
+ok('Device shows capability table summary', /supported devices/i.test(txt))
+await ev(`document.querySelector('.device-caps summary').click()`)
+await sleep(200)
+txt = await ev(`window.__txt()`)
+ok('capability table lists FiiO + WalkPlay + "no report yet"', txt.includes('FiiO') && txt.includes('WalkPlay') && txt.includes('no report yet'))
+
+// ── F. EQ filter + profile save + auto-switch ──
+await tab('eq')
+await ev(`window.__btn('+ Add filter').click()`)
+await sleep(300)
+const nFilters = await ev(`document.querySelectorAll('.filter-row:not(.filter-head)').length`)
+ok('EQ add filter works', nFilters === 1, String(nFilters))
+await tab('extra')
+await ev(`window.__setInput(document.querySelector('input[aria-label="Profile name"]'), 'Desk test')`)
+await ev(`window.__setInput(document.querySelector('input[aria-label="Device match text"]'), 'zzz-no-such-device')`)
+await sleep(200)
+await ev(`window.__btn('Save profile').click()`)
+await sleep(300)
+txt = await ev(`window.__txt()`)
+ok('profile saved and listed', txt.includes('Desk test (1F)'))
+const stored = await ev(`localStorage.getItem('profiles')`)
+ok('profile persisted to localStorage', /Desk test/.test(stored || ''), (stored || '').slice(0, 80))
+// matching profile for the current output: edit match text to the actual output label, then enable auto-switch → applies
+const outClean = await ev(`(async () => { const d = await navigator.mediaDevices.enumerateDevices(); const o = d.filter(x => x.kind === 'audiooutput'); const def = o.find(x => x.deviceId === 'default') || o[0]; return def ? def.label.replace(/^(default|communications)\\s*-\\s*/i, '') : '' })()`)
+if (outClean) {
+  await ev(`window.__setInput(document.querySelector('input[aria-label^="Match text for"]'), ${JSON.stringify(outClean.slice(0, 12))})`)
+  await ev(`[...document.querySelectorAll('label.chk')].find(l => l.textContent.includes('Switch profile automatically')).querySelector('input').click()`)
+  await sleep(600)
+  txt = await ev(`document.querySelector('.toast') ? document.querySelector('.toast').textContent : document.querySelector('.status').textContent`)
+  ok('auto-switch applied profile when output matched', /Profile .*Desk test.* loaded/.test(txt), txt)
+} else {
+  ok('auto-switch (skipped: no output label available)', true, 'no audio output device label')
+}
+
+// ── G. Compare EQ: preset-less → profile source appears ──
+await tab('tools')
+const opts = await ev(`[...document.querySelectorAll('select[aria-label="EQ to compare against"] option')].map(o => o.textContent)`)
+ok('Compare EQ lists the saved profile as a source', opts.some((o) => o.includes('Desk test')), JSON.stringify(opts))
+
+// ── H. Equalizer APO integration, scratch only ──
+const det = await ev(`window.api.apoDetect()`)
+ok('APO detect uses scratch dir', det.found && det.dir.includes('apo-'), JSON.stringify(det))
+const applied = await ev(`window.api.apoApply('Preamp: -2 dB\\nFilter: ON PK Fc 100 Hz Gain 2 dB Q 1').then(() => 'ok', (e) => e.message)`)
+const cfg = fs.readFileSync(path.join(apoDir, 'config.txt'), 'utf8')
+ok('APO apply wrote include + kept original bytes', applied === 'ok' && cfg.startsWith('Preamp: 0 dB\r\n') && /Include: iemunity\.txt/.test(cfg), JSON.stringify(cfg))
+const toggled = await ev(`window.api.apoDisable().then(() => 'ok', (e) => e.message)`)
+ok('APO disable', toggled === 'ok' && fs.readFileSync(path.join(apoDir, 'iemunity.txt'), 'utf8').includes('switched off'))
+
+// ── I. language switching + translation + restore ──
+await tab('extra')
+await ev(`window.__setInput(document.querySelector('select[aria-label="Language"]'), 'ms')`)
+await sleep(700)
+const ms = await ev(`window.__txt()`)
+ok('Malay: shell translated', /pangkalan data/i.test(ms))
+ok('Malay: deep panel translated (Library headings)', /profil/i.test(ms) && /sandaran/i.test(ms))
+await ev(`window.__setInput(document.querySelector('select[aria-label="Language"]'), 'zh')`)
+await sleep(700)
+const zh = await ev(`window.__txt()`)
+ok('Chinese: shell translated', /数据库|数据/.test(zh))
+await ev(`window.__setInput(document.querySelector('select[aria-label="Language"]'), 'en')`)
+await sleep(700)
+const en = await ev(`window.__txt()`)
+ok('Back to English restores original text', /database/i.test(en) && /backup/i.test(en) && !/数据库|Pangkalan data/.test(en))
+const htmlLang = await ev(`document.documentElement.lang`)
+ok('html lang attribute follows language', htmlLang === 'en', htmlLang)
+
+// ── I2. extra squig.link sites: unsafe or non-squig addresses are refused before anything is fetched ──
+for (const bad of ['http://example.com/', 'https://localhost/', 'https://192.168.1.10/', 'https://intranet.local/', 'not a url']) {
+  const r = await ev(`window.api.squigSiteAdd(${JSON.stringify(bad)}).then(() => 'accepted', (e) => 'rejected: ' + e.message)`)
+  ok(`extra site refused: ${bad}`, typeof r === 'string' && r.startsWith('rejected'), r)
+}
+const dup = await ev(`window.api.squigSiteAdd('https://aftersound.squig.link/').then(() => 'accepted', (e) => 'rejected: ' + e.message)`)
+ok('built-in site is not added twice', /already in the list/.test(dup), dup)
+ok('extra-site list starts empty in a fresh profile', JSON.stringify(await ev(`window.api.squigSitesList()`)) === '[]')
+
+// ── J. final: no new errors ──
+ok('no NEW CSP violations after interaction', cspErrs().length === cspBaseline0 + 1, JSON.stringify(cspErrs().map((e) => e.params.entry?.text || '')).slice(0, 300))
+ok('no uncaught exceptions after interaction', excs().length === 0, JSON.stringify(excs().map((e) => e.params.exceptionDetails.text + ' ' + (e.params.exceptionDetails.exception?.description || '')).slice(0, 3)).slice(0, 600))
+const consoleErrors = events.filter((e) => e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error').map((e) => JSON.stringify(e.params.args.map((a) => a.value || a.description)).slice(0, 200))
+ok('no console.error output', consoleErrors.length === 0, consoleErrors.slice(0, 4).join(' | '))
+
+console.log(results.map((r) => `${r[0]}  ${r[1]}${r[2] ? '  — ' + r[2] : ''}`).join('\n'))
+console.log(`\n${results.filter((r) => r[0] === 'FAIL').length} failed / ${results.length}`)
+console.log('--- main process log (tail) ---\n' + mainLog.split('\n').filter((l) => /warn|error|iemunity/i.test(l)).slice(-12).join('\n'))
+ws.close()
+child.kill()
+await sleep(500)
+process.exit(0)

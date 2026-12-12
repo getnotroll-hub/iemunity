@@ -1,6 +1,7 @@
 import React, { useState, useRef, useCallback } from 'react'
 import { graphicEqToText, eqToAutoEqParametric, eqToSquigParametric, eqToEqualizerApo } from './dsp'
 import { parseAnyEq } from './eqImport'
+import { buildFirTaps, encodeWavFloat32, firConfigLine, FIR_RATE } from './firExport'
 
 // ── Universal EQ format export/import ──
 // Squig.link / AutoEq / Wavelet / Peace format (.parametric / txt)
@@ -49,6 +50,18 @@ export function UniversalEqPanel({ filters, preamp, onFiltersFromDevice }) {
 // NOT "LSQ"/"HSQ" — APO akan baca sebagai PK (default) kalau nama salah
 
 export function ApoExport({ filters, preamp }) {
+  const [firMsg, setFirMsg] = useState('')
+  // FIR (fasa linear): WAV impulse response yang dimuatkan oleh `Convolution:` dalam config.txt Equalizer APO
+  const exportFir = async () => {
+    if (!window.api?.saveBinary) return
+    const active = filters.filter((f) => f.enabled !== false)
+    if (!active.length) { setFirMsg('Create some EQ filters first'); return }
+    const taps = buildFirTaps(filters, preamp, { taps: 4096 })
+    const wav = encodeWavFloat32(taps, FIR_RATE)
+    const name = 'iemunity-fir.wav'
+    const ok = await window.api.saveBinary(name, wav)
+    if (ok) setFirMsg(`Saved ${name}. Put it in the Equalizer APO config folder, then add the line “${firConfigLine(name)}” to config.txt (instead of, or in addition to, the Include line). Linear-phase, ${taps.length} taps, 48 kHz.`)
+  }
   const exportApo = async () => {
     if (!window.api) return
     const active = filters.filter((f) => f.enabled !== false)
@@ -66,9 +79,13 @@ export function ApoExport({ filters, preamp }) {
   }
 
   return (
-    <div className="row">
-      <button onClick={exportApo}>🖥 Export Equalizer APO (PC-wide EQ)</button>
-    </div>
+    <>
+      <div className="row">
+        <button onClick={exportApo}>🖥 Export Equalizer APO (PC-wide EQ)</button>
+        <button onClick={exportFir} title="Linear-phase FIR (WAV) — same response, no phase shift. Load it with a Convolution line in config.txt">🌊 Export linear-phase FIR (WAV)</button>
+      </div>
+      {firMsg && <p className="hint" role="status">{firMsg}</p>}
+    </>
   )
 }
 
