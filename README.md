@@ -4,11 +4,13 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.4.2-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.4.3-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 ---
 
 ## 🆕 What's new
+
+**1.4.3** — tidier UI: every feature now sits in its own bordered card (Library, Tools, EQ, Device and the tables under the graph), in both themes. Long labels wrap instead of overflowing the sidebar, which also removes the sideways scrollbar on the Device tab. No functional changes.
 
 **1.4.2**
 - **Dongle backup & restore** — the dongle's EQ is backed up automatically before every Push (Device tab → Dongle backup); restore from the list, or back up to / restore from a file
