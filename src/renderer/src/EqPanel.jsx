@@ -77,6 +77,12 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
   const [analyzing, setAnalyzing] = useState(false)
   const [levelMatch, setLevelMatch] = useState(true)
   const [useDeviceLimits, setUseDeviceLimits] = useState(true)
+  // Bila dongle disambung, jadikan bilangan filter AutoEQ lalai = bilangan band dongle (dulu kekal 8 walaupun dongle ada 10 —
+  // had dongle hanya dipakai sebagai SILING melalui Math.min, tidak pernah menaikkan slider). Pengguna masih boleh menurunkannya.
+  useEffect(() => {
+    const n = deviceConstraints && deviceConstraints.maxFilters
+    if (useDeviceLimits && Number.isFinite(n) && n > 0) setAutoOpts((o) => (o.maxFilters === Math.min(12, n) ? o : { ...o, maxFilters: Math.min(12, n) }))
+  }, [deviceConstraints?.model, deviceConstraints?.maxFilters, useDeviceLimits])
   const [rigComp, setRigComp] = useState(false)
   // A/B mode: null = off, 'A' = EQ bypassed (original), 'B' = EQ active
   const [ab, setAb] = useState(null)
