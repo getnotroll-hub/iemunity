@@ -4,7 +4,7 @@ import { bandLevels, calcPreferenceScore } from './Stats'
 const SVG_W = 1300
 const SVG_H = 700
 
-function svgToImage(svg, bg) {
+export function svgToImage(svg, bg) {
   const clone = svg.cloneNode(true)
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   clone.removeAttribute('style') // max-height/width skrin sahaja
@@ -110,7 +110,7 @@ export async function buildReport({ svg, theme, curves, target, targetName, eqFi
   }
   ctx.fillStyle = C.sub
   ctx.font = font(22)
-  ctx.fillText('Band levels in dB relative to 1 kHz. Fit score = RMS match to the target (50–10 kHz), not the Harman preference rating.', pad, y + 36)
+  ctx.fillText('Band levels in dB relative to 1 kHz. Fit score = RMS match to the target (40 Hz–10 kHz), not the Harman preference rating.', pad, y + 36)
   y += 80
 
   // EQ

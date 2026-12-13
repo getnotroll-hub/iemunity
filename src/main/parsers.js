@@ -41,6 +41,11 @@ export function parseRewCsv(text) {
   return points
 }
 
+const isPhone = (p) => typeof p === 'string' || !!(p && typeof p.name === 'string')
+
+// Fail yang dibuang oleh "Clear measurement cache": bukan buku telefon, bukan indeks AutoEq yang di-refresh
+export const isMeasurementCacheFile = (f) => !f.startsWith('book_') && f !== 'autoeq_index.json'
+
 // phone_book.json (Crinacle / CrinGraph) → senarai model rata { brand, name, files[], rig }
 export function bookToModels(book, rig) {
   const models = []
@@ -48,23 +53,26 @@ export function bookToModels(book, rig) {
     if (!manufacturer || !Array.isArray(manufacturer.phones)) continue
     const mName = manufacturer.suffix ? `${manufacturer.name} ${manufacturer.suffix}` : manufacturer.name
     for (const model of manufacturer.phones) {
+      if (!isPhone(model)) continue
       if (typeof model === 'string') {
         models.push({ brand: mName, name: `${mName} ${model}`, files: [model.trim()], rig })
       } else {
         const base = `${mName} ${model.name}`
         if (model.suffix && Array.isArray(model.file) && Array.isArray(model.suffix)) {
           model.file.forEach((f, i) => {
+            if (typeof f !== 'string') return
             models.push({ brand: mName, name: `${base} ${model.suffix[i]}`, files: [f.trim()], rig })
           })
-        } else if (Array.isArray(model.file)) {
-          if (model.file.length > 1 && model.file.length === new Set(model.file.map((f) => f.replace(/\s+[LR]\d?\.txt$/i, ''))).size) {
+        } else if (Array.isArray(model.file) && model.file.some((f) => typeof f === 'string')) {
+          const list = model.file.filter((f) => typeof f === 'string')
+          if (list.length > 1 && list.length === new Set(list.map((f) => f.replace(/\s+[LR]\d?\.txt$/i, ''))).size) {
             // multiple distinct measurements = variants
-            model.file.forEach((f) => models.push({ brand: mName, name: `${base} (${f.replace(/\.txt$/i, '')})`, files: [f.trim()], rig }))
+            list.forEach((f) => models.push({ brand: mName, name: `${base} (${f.replace(/\.txt$/i, '')})`, files: [f.trim()], rig }))
           } else {
-            models.push({ brand: mName, name: base, files: model.file.map((f) => f.trim()), rig })
+            models.push({ brand: mName, name: base, files: list.map((f) => f.trim()), rig })
           }
         } else {
-          models.push({ brand: mName, name: base, files: [(model.file || model.name).toString().trim()], rig })
+          models.push({ brand: mName, name: base, files: [(typeof model.file === 'string' && model.file ? model.file : model.name).trim()], rig })
         }
       }
     }
@@ -78,6 +86,7 @@ export function squigBookToModels(book) {
   for (const m of Array.isArray(book) ? book : []) {
     if (!m || !Array.isArray(m.phones)) continue
     for (const p of m.phones) {
+      if (!isPhone(p)) continue
       if (typeof p === 'string') {
         models.push({ name: `${m.name} ${p}`.trim(), brand: m.name, file: p.trim() })
       } else {

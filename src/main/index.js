@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, session, shell, Tray, Menu, globalShortcut, nativeImage } from 'electron'
 import { join, dirname, basename } from 'path'
 import fs from 'fs'
-import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels } from './parsers'
+import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels, isMeasurementCacheFile } from './parsers'
 import { lookup as dnsLookup } from 'dns/promises'
 import https from 'node:https'
 import { isPrivateAddress } from './net'
@@ -600,7 +600,7 @@ ipcMain.handle('db-status', () => ({ failed: [...offlineSources].map(([name, why
 ipcMain.handle('db-clear-measurement-cache', async () => {
   let removed = 0
   for (const f of fs.readdirSync(CACHE_DIR)) {
-    if (!f.startsWith('book_')) {
+    if (isMeasurementCacheFile(f)) {
       fs.rmSync(join(CACHE_DIR, f))
       removed++
     }
@@ -616,7 +616,7 @@ ipcMain.handle('db-cache-info', () => {
     const size = fs.statSync(join(CACHE_DIR, f)).size
     bytes += size
     if (f.startsWith('book_')) books++
-    else measurements++
+    else if (isMeasurementCacheFile(f)) measurements++
   }
   return { books, measurements, mb: Math.round(bytes / 1e5) / 10 }
 })

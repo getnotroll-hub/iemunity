@@ -4,6 +4,13 @@
 // Susunan: [en, ms, id, zh]
 export const ROWS = [
   // ── shell / tab ──
+  ['Copy EQ card', 'Salin kad EQ', 'Salin kartu EQ', '复制 EQ 卡片'],
+  ['Card', 'Kad', 'Kartu', '卡片'],
+  ['Copy a shareable EQ card to the clipboard', 'Salin kad EQ untuk dikongsi ke papan keratan', 'Salin kartu EQ untuk dibagikan ke papan klip', '复制可分享的 EQ 卡片到剪贴板'],
+  ['Save the EQ card as PNG', 'Simpan kad EQ sebagai PNG', 'Simpan kartu EQ sebagai PNG', '将 EQ 卡片保存为 PNG'],
+  ['Add a curve and at least one EQ filter before making an EQ card', 'Tambah lengkung dan sekurang-kurangnya satu penapis EQ sebelum membuat kad EQ', 'Tambahkan kurva dan setidaknya satu filter EQ sebelum membuat kartu EQ', '请先添加曲线和至少一个 EQ 滤波器再制作 EQ 卡片'],
+  ['EQ card copied — paste it into Discord, Reddit or a chat', 'Kad EQ disalin — tampal ke Discord, Reddit atau sembang', 'Kartu EQ disalin — tempel ke Discord, Reddit, atau obrolan', 'EQ 卡片已复制——可粘贴到 Discord、Reddit 或聊天中'],
+  ['EQ card saved', 'Kad EQ disimpan', 'Kartu EQ disimpan', 'EQ 卡片已保存'],
   ['Sidebar sections', 'Bahagian bar sisi', 'Bagian bilah samping', '侧边栏分区'],
   ['Database', 'Pangkalan data', 'Basis data', '数据库'],
   ['Device', 'Peranti', 'Perangkat', '设备'],
@@ -530,6 +537,7 @@ export const PATTERN_ROWS = [
   ['^EQ applied to "(.+)"$', 'EQ digunakan pada "$1"', 'EQ diterapkan ke "$1"', 'EQ 已应用于“$1”'],
   ['^Share link copied \\((.+) KB\\) — friends can import it via Library → Import share$', 'Pautan kongsi disalin ($1 KB) — rakan boleh mengimportnya melalui Pustaka → Import kongsi', 'Tautan berbagi disalin ($1 KB) — teman bisa mengimpornya lewat Pustaka → Impor berbagi', '分享链接已复制（$1 KB）——朋友可通过 资料库 → 导入分享 导入'],
   ['^Backup saved \\((\\d+) items: .+\\)$', 'Sandaran disimpan ($1 item)', 'Cadangan disimpan ($1 item)', '备份已保存（$1 项）'],
+  ['^EQ card failed: (.+)$', 'Kad EQ gagal: $1', 'Kartu EQ gagal: $1', 'EQ 卡片失败：$1'],
   ['^Report failed: (.+)$', 'Laporan gagal: $1', 'Laporan gagal: $1', '报告失败：$1'],
   ['^PNG export failed: (.+)$', 'Eksport PNG gagal: $1', 'Ekspor PNG gagal: $1', 'PNG 导出失败：$1'],
   ['^Track loaded: (.+)$', 'Trek dimuatkan: $1', 'Trek dimuat: $1', '曲目已加载：$1'],

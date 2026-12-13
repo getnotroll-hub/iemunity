@@ -7,7 +7,7 @@ export default function Toolbar({
   smoothing, setSmoothing, normalize, setNormalize, normFreq, setNormFreq, normDb, setNormDb,
   showLabels, setShowLabels, inspector, setInspector, showBands, setShowBands, showBounds, setShowBounds,
   unitVariance, setUnitVariance, diffOn, setDiffOn, xDomain, setXDomain, yDomain, setYDomain, cycleYScale,
-  recolor, exportPng, setShowHelp, sidebarCollapsed, onToggleSidebar
+  recolor, exportPng, makeEqCard, setShowHelp, sidebarCollapsed, onToggleSidebar
 }) {
   return (
     <>
@@ -65,6 +65,8 @@ export default function Toolbar({
         <div className="tb-group tb-right">
           <button onClick={recolor} title="Shuffle curve colours">🎨 {t('Recolor')}</button>
           <button onClick={exportPng} title="Export graph as PNG (S)">📷 PNG</button>
+          <button onClick={() => makeEqCard('copy')} title="Copy a shareable EQ card to the clipboard">🖼 {t('Copy EQ card')}</button>
+          <button onClick={() => makeEqCard('save')} title="Save the EQ card as PNG">⬇ {t('Card')}</button>
           <button onClick={() => setShowHelp(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
           <button onClick={onToggleSidebar} title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}>{sidebarCollapsed ? `☰ ${t('Sidebar')}` : `✕ ${t('Sidebar')}`}</button>
         </div>

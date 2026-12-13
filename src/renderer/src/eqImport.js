@@ -51,7 +51,8 @@ export function fitGraphicToFilters(points, { maxFilters = 10, gainMax = 15 } = 
   return { filters, preamp: calcPreamp(filters), rms: n ? Math.sqrt(sum / n) : 0 }
 }
 
-function normaliseJsonFilters(arr) {
+// Penapis daripada sumber tak dipercayai (pautan kongsi, sesi/workspace tersimpan): buang yang boleh merosakkan app
+export function sanitizeFilters(arr) {
   const out = []
   for (const f of Array.isArray(arr) ? arr : []) {
     if (!f || typeof f !== 'object') continue
@@ -84,7 +85,7 @@ export function parseAnyEq(text, opts = {}) {
     let j
     try { j = JSON.parse(text) } catch (e) { throw new Error(`Invalid JSON: ${e.message}`) }
     const arr = Array.isArray(j) ? j : j.filters || j.parametricEQ?.filters || j.eq?.filters
-    const filters = normaliseJsonFilters(arr)
+    const filters = sanitizeFilters(arr)
     if (!filters.length) throw new Error('JSON has no usable filters (expected {"filters":[{type,freq,gain,q}]})')
     const preamp = Number.isFinite(+j.preamp) ? +j.preamp : Number.isFinite(+j.parametricEQ?.globalGain) ? +j.parametricEQ.globalGain : calcPreamp(filters)
     return { format, filters, preamp, note: `${filters.length} filters` }

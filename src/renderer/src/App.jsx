@@ -16,10 +16,12 @@ import Card from './components/Card'
 import { HANDLER_CAPS } from './deviceStatus'
 import { makeBackup, parseBackup, backupFileName } from './deviceBackup'
 import { usePersisted } from './hooks/usePersisted'
-import { parseData } from './data'
+import { parseData, cleanCurves } from './data'
+import { sanitizeFilters } from './eqImport'
 import { filterChainDb, calcPreamp, interpolate, TARGET_CTRL_FREQS, denseFromControlPoints, eqToEqualizerApo } from './dsp'
 import { makeT, installDomTranslator, HTML_LANG, LANGS } from './i18n'
 import { buildReport } from './report'
+import { cardModel, cardFileName, drawEqCard } from './eqCard'
 import { buildCsv, encodeShare, decodeShare, svgToPngDataUrl } from './shareExport'
 import Toolbar from './components/Toolbar'
 import { useSession } from './hooks/useSession'
@@ -188,23 +190,25 @@ export default function App() {
     if (!link) return
     try {
       const state = decodeShare(link)
-      const validCurves = (state.curves || []).filter((c) => c && Array.isArray(c.points) && c.points.length > 1 && c.name)
+      const validCurves = cleanCurves((Array.isArray(state.curves) ? state.curves : []).map((c) => c && { ...c, eqFilters: c.eq }))
+      const sharedEq = Array.isArray(state.eq) ? sanitizeFilters(state.eq) : null
       if (!validCurves.length) throw new Error('No valid curves in link')
       // preamp per-curve: share lama tiada eqPreamp → kira semula supaya tak clip
       const newCurves = validCurves.slice(0, 10).map((c, i) => ({
         id: uid(), name: c.name, rig: 'custom', source: c.source || 'shared', points: c.points, channels: {}, channelMode: 'avg',
         color: COLORS[i % COLORS.length], hidden: false, pinned: false, dash: 'solid', weight: 2.2,
-        eqFilters: Array.isArray(c.eq) ? c.eq : [], preamp: Array.isArray(c.eq) && c.eq.length ? calcPreamp(c.eq) : 0
+        eqFilters: c.eqFilters, preamp: c.eqFilters.length ? calcPreamp(c.eqFilters) : 0
       }))
       setCurves(newCurves)
-      if (state.eqPreamp === undefined && Array.isArray(state.eq) && state.eq.length) setEqPreamp(calcPreamp(state.eq))
-      if (state.smoothing !== undefined) setSmoothing(state.smoothing)
-      if (state.normFreq !== undefined) setNormFreq(state.normFreq)
-      if (state.normDb !== undefined) setNormDb(state.normDb)
-      if (state.target !== undefined) setSelectedTarget(state.target)
-      if (state.eqFor) setEqForCurve(state.eqFor)
-      if (Array.isArray(state.eq)) setEqFilters(state.eq)
-      if (state.eqPreamp !== undefined) setEqPreamp(state.eqPreamp)
+      if (Number.isFinite(state.smoothing)) setSmoothing(state.smoothing)
+      if (Number.isFinite(state.normFreq)) setNormFreq(state.normFreq)
+      if (Number.isFinite(state.normDb)) setNormDb(state.normDb)
+      if (typeof state.target === 'string') setSelectedTarget(state.target)
+      if (typeof state.eqFor === 'string' && state.eqFor) setEqForCurve(state.eqFor)
+      if (sharedEq) {
+        setEqFilters(sharedEq)
+        setEqPreamp(Number.isFinite(state.eqPreamp) ? state.eqPreamp : calcPreamp(sharedEq))
+      }
       eqAutoPicked.current = true
       setStatus(`Imported ${newCurves.length} curves from share link`)
     } catch (e) {
@@ -602,9 +606,9 @@ export default function App() {
   const loadWorkspace = (name) => {
     const ws = lib.workspaces[name]
     if (!ws) return
-    setCurves(ws.curves || [])
-    setEqFilters(ws.eqFilters || [])
-    setEqPreamp(ws.eqPreamp || 0)
+    setCurves(cleanCurves(ws.curves))
+    setEqFilters(sanitizeFilters(ws.eqFilters))
+    setEqPreamp(+ws.eqPreamp || 0)
     setEqForCurve(ws.eqForCurve || '')
     setSelectedTarget(ws.selectedTarget || '')
     setSmoothing(ws.smoothing ?? 0.15)
@@ -746,6 +750,33 @@ export default function App() {
       a.click()
       setStatus('PNG exported')
     }).catch((e) => setStatus(`PNG export failed: ${e.message}`))
+  }
+
+  // ── Kad EQ untuk dikongsi ──
+  const makeEqCard = async (how) => {
+    const svg = document.querySelector('.graph-svg')
+    const curve = viewCurves.find((c) => c.name === (maskNames?.[eqCurve?.name] || eqCurve?.name))
+    const model = cardModel({
+      curveName: curve?.name, filters: eqFilters, preamp: eqPreamp, targetName: target ? selectedTarget.replace(/^custom:/, '') : '',
+      curvePoints: curve?.points, targetPoints: target?.points ? adjustPoints(target.points, targetAdj) : null
+    })
+    if (!svg || !curve || !model) { setStatus('Add a curve and at least one EQ filter before making an EQ card'); return }
+    try {
+      const canvas = await drawEqCard(model, svg, theme)
+      if (how === 'copy') {
+        const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not create the image'))), 'image/png'))
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+        setStatus('EQ card copied — paste it into Discord, Reddit or a chat')
+      } else {
+        const a = document.createElement('a')
+        a.download = cardFileName(model.title)
+        a.href = canvas.toDataURL('image/png')
+        a.click()
+        setStatus('EQ card saved')
+      }
+    } catch (e) {
+      setStatus(`EQ card failed: ${e.message}`)
+    }
   }
 
   const shareState = async () => {
@@ -1093,7 +1124,7 @@ export default function App() {
           showBands={showBands} setShowBands={setShowBands} showBounds={showBounds} setShowBounds={setShowBounds}
           unitVariance={unitVariance} setUnitVariance={setUnitVariance} diffOn={diffOn} setDiffOn={setDiffOn}
           xDomain={xDomain} setXDomain={setXDomain} yDomain={yDomain} setYDomain={setYDomain} cycleYScale={cycleYScale}
-          recolor={recolor} exportPng={exportPng} setShowHelp={setShowHelp} sidebarCollapsed={sidebarCollapsed}
+          recolor={recolor} exportPng={exportPng} makeEqCard={makeEqCard} setShowHelp={setShowHelp} sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={() => { autoCollapsed.current = false; setSidebarCollapsed(!sidebarCollapsed) }}
         />
 

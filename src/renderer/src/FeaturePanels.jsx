@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
-import { biquadCoeffs, biquadDb, binomialTwoSided, harmanPprOverEar, rigClassOfRig, rigClassOfTarget } from './dsp'
+import { biquadCoeffs, biquadDb, binomialTwoSided, harmanPprOverEar, rigClassOfRig, rigClassOfTarget, interpolate } from './dsp'
 import { calcPreferenceScore } from './Stats'
 import { warn } from './log'
 import { safeSetItem } from './storage'
@@ -401,6 +401,24 @@ export function BlindTest({ curves, blind, setBlind, hasEq, onGoEq, setMaskNames
   )
 }
 
+// Beza purata setiap jalur, A − B, selepas kedua-duanya dijajar pada 1 kHz
+export function bandDifferences(a, b) {
+  const at1k = (pts) => interpolate(pts, 1000)
+  const bands = [
+    ['Sub-bass', 20, 60], ['Bass', 60, 250], ['Mids', 400, 1500],
+    ['Ear gain', 2000, 4000], ['Treble', 6000, 12000]
+  ]
+  return bands.map(([name, lo, hi]) => {
+    const avg = (pts) => {
+      let s = 0, n = 0
+      for (const [f, v] of pts) { if (f >= lo && f <= hi) { s += v; n++ } }
+      return n ? s / n : 0
+    }
+    const diff = (avg(a) - at1k(a)) - (avg(b) - at1k(b))
+    return { name, diff: Math.round(diff * 10) / 10 || 0 }
+  })
+}
+
 // ── Unit variance compare: 2 unit IEM sama, tengok beza ──
 export function UnitVarianceCompare({ curves }) {
   const [groupA, setGroupA] = useState('')
@@ -426,31 +444,7 @@ export function UnitVarianceCompare({ curves }) {
     const list = groups.find(([n]) => n === groupA)?.[1] || []
     const [a, b] = list.slice(0, 2)
     if (!a || !b) return
-    // align 1kHz & return band analysis
-    const interp = (pts, f) => {
-      if (f <= pts[0][0]) return pts[0][1]
-      if (f >= pts[pts.length - 1][0]) return pts[pts.length - 1][1]
-      let lo = 0, hi = pts.length - 1
-      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (pts[mid][0] < f) lo = mid; else hi = mid }
-      const [f0, v0] = pts[lo], [f1, v1] = pts[hi]
-      if (f1 === f0) return v0
-      return v0 + (v1 - v0) * ((Math.log(f) - Math.log(f0)) / (Math.log(f1) - Math.log(f0)))
-    }
-    const offA = interp(a.points, 1000)
-    const offB = interp(b.points, 1000)
-    const bands = [
-      ['Sub-bass', 20, 60], ['Bass', 60, 250], ['Mids', 400, 1500],
-      ['Ear gain', 2000, 4000], ['Treble', 6000, 12000]
-    ]
-    const result = bands.map(([name, lo, hi]) => {
-      const avg = (pts) => {
-        let s = 0, n = 0
-        for (const [f, v] of pts) { if (f >= lo && f <= hi) { s += v; n++ } }
-        return n ? s / n : 0
-      }
-      const diff = (avg(b.points) - offB) - (avg(a.points) - offA)
-      return { name, diff: Math.round(diff * 10) / 10 }
-    })
+    const result = bandDifferences(a.points, b.points)
     return { a, b, result }
   }
 
