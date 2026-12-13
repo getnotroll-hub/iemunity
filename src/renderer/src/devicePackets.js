@@ -190,6 +190,15 @@ export function moondropPregainPacket(preamp) {
   return [MD.WRITE, MD.PRE_GAIN, 0x00, enc & 0xff, (enc >> 8) & 0xff]
 }
 export const MOONDROP_SAVE_PACKET = [MD.WRITE, MD.SAVE]
+// Balasan bacaan satu slot → filter; null jika balasan rosak. Slot kosong jadi filter neutral supaya susunan tidak beralih.
+export function moondropParseSlot(data) {
+  if (!data || data.length < 34) return null
+  const s16 = (v) => (v > 0x7fff ? v - 0x10000 : v)
+  const freq = data[27] | (data[28] << 8)
+  if (!(freq > 10 && freq < 24000)) return { ...NEUTRAL_FILTER, enabled: true }
+  const type = data[33] === 1 ? 'LSQ' : data[33] === 3 ? 'HSQ' : 'PK'
+  return { type, freq, q: s16(data[29] | (data[30] << 8)) / 256, gain: s16(data[31] | (data[32] << 8)) / 256, enabled: true }
+}
 
 // ── Fosi Audio (laporan ciri) ──
 const f32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setFloat32(0, v, true); return [...b] }

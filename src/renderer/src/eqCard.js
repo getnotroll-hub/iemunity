@@ -1,6 +1,6 @@
 // Kad EQ untuk dikongsi: graf + filter + skor sebelum → selepas. cardModel tulen supaya boleh diuji.
 import { calcPreferenceScore } from './Stats'
-import { applyFiltersToPoints } from './dsp'
+import { applyFiltersToPoints, channelOf } from './dsp'
 import { svgToImage } from './report'
 
 const NO_GAIN = ['LP', 'HP', 'NO']
@@ -11,20 +11,20 @@ export function cardFileName(curveName) {
   return slug ? `iemunity-eq-${slug}.png` : 'iemunity-eq.png'
 }
 
-export function cardModel({ curveName, filters = [], preamp = 0, targetName = '', curvePoints, targetPoints }) {
+export function cardModel({ curveName, filters = [], preamp = 0, targetName = '', curvePoints, targetPoints, side }) {
   const active = filters.filter((f) => f.enabled !== false)
   if (!active.length) return null
   let fit = null
   if (curvePoints && targetPoints) {
     const before = calcPreferenceScore(curvePoints, targetPoints)
-    const after = calcPreferenceScore(applyFiltersToPoints(curvePoints, active), targetPoints)
+    const after = calcPreferenceScore(applyFiltersToPoints(curvePoints, active, 48000, side), targetPoints)
     if (before && after) fit = { before: before.score, after: after.score }
   }
   return {
     title: curveName || 'Custom EQ',
     subtitle: targetName ? `EQ toward ${targetName}` : 'Parametric EQ',
     rows: active.map((f) => ({
-      type: f.type,
+      type: channelOf(f) ? `${f.type} ${f.ch}` : f.type,
       freq: `${Math.round(f.freq)} Hz`,
       gain: NO_GAIN.includes(f.type) ? '—' : `${sign(f.gain)} dB`,
       q: (+f.q).toFixed(2)
@@ -52,6 +52,10 @@ export async function drawEqCard(model, svg, theme) {
   // nod seret EQ / titik editor ialah kawalan, bukan sebahagian graf yang dikongsi
   const clean = svg.cloneNode(true)
   clean.querySelectorAll('.eq-node, .edit-node').forEach((n) => n.remove())
+  let hasBefore = false
+  clean.querySelectorAll('.pre-eq').forEach((n) => {
+    if (n.getAttribute('data-curve') === model.title) { n.removeAttribute('display'); hasBefore = true }
+  })
   const img = await svgToImage(clean, C.bg)
   const canvas = document.createElement('canvas')
   canvas.width = W
@@ -81,6 +85,7 @@ export async function drawEqCard(model, svg, theme) {
   }
 
   ctx.drawImage(img, pad, headerH, gw, gh)
+  if (hasBefore) put('Dashed = before EQ', W - pad, headerH + gh + 26, C.sub, font(22), 'right')
 
   ctx.fillStyle = C.panel
   ctx.fillRect(pad, tableY, gw, 70)

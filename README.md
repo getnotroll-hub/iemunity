@@ -4,11 +4,20 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.6.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.7.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 ---
 
 ## 🆕 What's new
+
+**1.7.0**
+- **Left / right EQ** — each filter can apply to both ears, left or right. Works in the graph, audition and Equalizer APO; formats and dongles that cannot hold it say so instead of dropping filters
+- **Average measurements** — Tools → combine several curves of the same IEM (same rig only)
+- **Getting started guide** — three steps, shown once, closable
+- **Copy dongle report** — Device tab: device details and recent messages, ready for a GitHub issue
+- **EQ card shows the curve before EQ** as a dashed line
+- **Hardening** — Chromium permission requests are limited to what the app uses, and imported URLs are size-limited
+- **Moondrop Pull** keeps empty slots, so filters no longer move up (not tested on hardware)
 
 **1.6.0**
 - **Shareable EQ card** — *Copy EQ card* / *Card* in the toolbar make one image with the graph after EQ, the filters, the fit score before and after, and a link to the project
@@ -127,6 +136,7 @@ Device extras: DAC filter selection, gain mode, work mode, mic gain, L/R balance
 - **My Collection** — tags, 1–5 star ratings, notes, filter/sort, and *Auto-tag* from the frequency response
 - **PNG / PDF report** — graph, band levels, fit scores and your EQ on one page
 - **EQ card** — a ready-to-post image of your EQ: copy it to the clipboard or save it as PNG
+- **Left / right EQ** and **measurement averaging**
 - **Library backup & restore** — favorites, collection, presets, targets, workspaces and settings in one file
 - Share links — full curve + EQ state in one base64 string
 - Light/dark themes + accent colors, resizable sidebar, layout that adapts to small windows
@@ -222,6 +232,7 @@ Honest notes on what is and is not covered:
 - **Hardware coverage depends on the protocol tables.** Device support is ported from open-source protocols; behaviour on real hardware was not re-verified for every device in recent releases.
 - **Equalizer APO integration is Windows-only** and relies on APO resolving `Include: iemunity.txt` relative to its config folder. Writing to Program Files may need permission; the app tells you if Windows denies it.
 - **Translations are hand-written, not exhaustive.** Panels, buttons, hints and the common status messages are covered; rare error texts, device names and anything coming from a data source stay in English. Indonesian and Chinese in particular would benefit from a native-speaker review.
+- **Separate left and right filters** work in the app and Equalizer APO only: the dongle protocols and most export formats here write one EQ for both ears.
 - **Only one dongle has been verified on real hardware:** the CrinEar Protocol Max (WalkPlay protocol, `3302:43CC`) — Push and Pull were confirmed by reading the filters back from the device. Every other brand shows “no report yet” in the Device tab; byte-level tests only guard against *accidental changes* to the packets, they cannot prove a protocol is right. Reports for other dongles are welcome.
 - **Auto-switch needs readable output names.** If Windows hides audio output names from the app, only USB dongles can trigger a profile (the Library tab says so).
 - **The database has no prices.** “Max price” in *Rank vs target* only uses prices you enter in My Collection.

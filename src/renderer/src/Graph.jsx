@@ -169,10 +169,12 @@ export default function Graph({ theme = 'dark', curves, target, targetAdj, bound
       // offset dikira pada processed points (smoothed kalau ada) — konsisten dengan target
       const off = curveOffset(pts, { normalize, normFreq, normDb })
       pts = pts.map(([f, v]) => [f, v + off])
+      let before = null
       if (c.eqFilters && c.eqFilters.length) {
+        before = pts.filter(([f]) => f >= x0 * 0.98 && f <= x1 * 1.02)
         pts = pts.map(([f, v]) => [f, v + (c._eqDbAt ? c._eqDbAt(f) : 0)])
       }
-      list.push({ ...c, display: pts.filter(([f]) => f >= x0 * 0.98 && f <= x1 * 1.02) })
+      list.push({ ...c, before, display: pts.filter(([f]) => f >= x0 * 0.98 && f <= x1 * 1.02) })
     }
     if (target && target.points && target.points.length) {
       let tpts = smoothing > 0 ? smoothPoints(target.points, smoothing) : [...target.points]
@@ -440,6 +442,12 @@ export default function Graph({ theme = 'dark', curves, target, targetAdj, bound
       <g clipPath={`url(#${clipId})`}>
         {boundsPath && <path d={boundsPath} fill="rgba(79,150,247,0.10)" stroke="rgba(79,150,247,0.35)" strokeWidth={1} />}
 
+        {/* lengkung sebelum EQ: tersembunyi di skrin, dipaparkan hanya dalam Kad EQ */}
+        {processed.filter((c) => c.before).map((c) => (
+          <path key={`pre-${c.name}`} className="pre-eq" data-curve={c.name} display="none" d={toPath(c.before, xScale, yScale)} fill="none"
+            stroke={strokeOf(c.color || '#8a8f98')} strokeWidth={2} strokeDasharray="3 4" opacity={0.6} />
+        ))}
+
         {processed.map((c, i) => (
           <path key={c.name + i} d={toPath(c.display, xScale, yScale)} fill="none"
             stroke={c.isTarget ? P.target : strokeOf(c.color || '#8a8f98')} strokeWidth={c.weight || 2.2} strokeDasharray={c.isTarget ? '6 4' : dashArray(c.dash)} strokeLinejoin="round" strokeLinecap="round" opacity={c.isTarget ? 0.85 : 1} />
@@ -517,7 +525,7 @@ export default function Graph({ theme = 'dark', curves, target, targetAdj, bound
             <circle cx={nx} cy={ny} r={isDragging ? 16 : 14} fill={P.eq} fillOpacity={0.14} stroke="none" />
             <circle cx={nx} cy={ny} r={7} fill={isDragging ? P.eqDrag : P.eq} stroke={P.nodeStroke} strokeWidth={isDragging ? 2.5 : 2} />
             <text x={nx} y={ny - 12} fill={isDragging ? P.eqDrag : P.eq} fontSize={11} textAnchor="middle" fontWeight="700" style={{ pointerEvents: 'none' }}>
-              {f.gain > 0 ? '+' : ''}{(+f.gain).toFixed(1)}
+              {f.gain > 0 ? '+' : ''}{(+f.gain).toFixed(1)}{f.ch ? ` ${f.ch}` : ''}
             </text>
           </g>
         )

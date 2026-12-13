@@ -4,6 +4,7 @@ import { UniversalEqPanel, CrossoverSim, HearingTest, ApoExport, ApoApply, Expor
 import { FindSimilar, RankByTarget, BlindTest, UnitVarianceCompare } from '../FeaturePanels'
 import { AmpCalc } from '../Stats'
 import EqCompare from './EqCompare'
+import AverageCurves from './AverageCurves'
 
 // Tab "Tools" — dipecahkan daripada App.jsx. `c` = objek konteks dari App. Setiap alat = satu <Card> ber-border.
 export default function ToolsTab({ c }) {
@@ -53,6 +54,10 @@ export default function ToolsTab({ c }) {
 
       <Card title={t('Unit Variance Compare')}>
         <UnitVarianceCompare curves={visible} />
+      </Card>
+
+      <Card title={t('Average measurements')}>
+        <AverageCurves curves={visible} onAdd={c.addModel} />
       </Card>
 
       <Card title={t('Crossover Simulation')}>

@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react'
 import workletUrl from './eq-worklet.js?url'
 import Card from './components/Card'
 import { parseAnyEq } from './eqImport'
-import { autoEQ, calcPreamp, eqToText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, eqCascadeCoeffs, GAINLESS_TYPES, SOUND_SIGNATURES } from './dsp'
+import { autoEQ, calcPreamp, eqToText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, eqCascadeCoeffs, GAINLESS_TYPES, SOUND_SIGNATURES, hasChannelFilters, channelOf } from './dsp'
 
 const MAX_LIVE = 16 // biquad pra-bina — tambah/buang filter semasa main tak perlu restart audio
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
@@ -18,6 +18,7 @@ const ensureWorklet = (ctx) => {
   if (!workletLoads.has(ctx)) workletLoads.set(ctx, ctx.audioWorklet.addModule(workletUrl))
   return workletLoads.get(ctx)
 }
+const NO_CHANNELS = 'This format cannot hold separate left and right filters — export for Equalizer APO, or set the filters to L+R'
 const FIELD_LIMITS = { freq: [10, 24000], gain: [-30, 30], q: [0.1, 30] }
 
 // Input nombor yang selamat: teks dipegang setempat supaya menaip "5" (menuju "500") tak di-clamp
@@ -219,7 +220,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
           opts.allowHS = deviceConstraints.supportsHS !== undefined ? !!deviceConstraints.supportsHS : !!deviceConstraints.supportsLS
         }
         const nf = autoEQ(meas, targetPointsList, opts)
-        updateFilters(nf)
+        updateFilters([...nf, ...filters.filter((f) => channelOf(f))]) // pembetulan per telinga dikekalkan
         const lim = deviceConstraints && useDeviceLimits ? ` (fit to ${deviceConstraints.model || 'device'})` : ''
         setStatus(nf.length ? `AutoEQ: ${nf.length} filters — ${curveName} → ${targetLabel}${lim}` : `AutoEQ: ${curveName} already matches ${targetLabel} (no filters needed)`)
       } catch (e) {
@@ -232,6 +233,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
   const exportEq = async () => {
     if (!window.api) return
     if (!filters.length) { setStatus('Nothing to export — add or generate filters first'); return }
+    if (hasChannelFilters(filters)) { setStatus(NO_CHANNELS); return }
     const ok = await window.api.saveText('eq.txt', eqToText(filters, preamp))
     if (ok) setStatus('EQ exported')
   }
@@ -239,6 +241,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
   const exportGraphicEq = async () => {
     if (!window.api) return
     if (!filters.length) { setStatus('Nothing to export — add or generate filters first'); return }
+    if (hasChannelFilters(filters)) { setStatus(NO_CHANNELS); return }
     const ok = await window.api.saveText('graphic-eq-wavelet.txt', graphicEqToText(filters, preamp))
     if (ok) setStatus('Wavelet GraphicEQ exported')
   }
@@ -279,12 +282,16 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
     n.preGain.gain.setTargetAtTime(on ? Math.pow(10, (pa || 0) / 20) : bypassGain, t, 0.015)
     if (n.worklet) {
       // bypass sebenar bila EQ off: tiada seksyen → isyarat melalui tanpa diubah
-      n.worklet.port.postMessage({ coeffs: on ? eqCascadeCoeffs(fl, ctx.sampleRate) : [] })
+      const sides = hasChannelFilters(fl)
+      n.worklet.port.postMessage({
+        coeffs: on ? eqCascadeCoeffs(fl, ctx.sampleRate, sides ? 'L' : undefined) : [],
+        right: on && sides ? eqCascadeCoeffs(fl, ctx.sampleRate, 'R') : null
+      })
       return
     }
     n.bq.forEach((bq, i) => {
       const f = fl[i]
-      const active = on && f && f.enabled !== false
+      const active = on && f && f.enabled !== false && !channelOf(f) // enjin asas tiada saluran berasingan
       bq.type = f ? biquadType(f.type) : 'peaking'
       bq.frequency.setTargetAtTime(f ? clamp(+f.freq || 1000, 10, 22000) : 1000, t, 0.01)
       bq.Q.setTargetAtTime(f ? clamp(+f.q || 1, 0.1, 30) : 1, t, 0.01)
@@ -416,7 +423,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
         node = b
         bq.push(b)
       }
-      setStatus('Using the basic audio engine — shelf filters may sound slightly different from the graph')
+      setStatus(hasChannelFilters(latest.current.filters) ? 'Using the basic audio engine — separate left and right filters are not played' : 'Using the basic audio engine — shelf filters may sound slightly different from the graph')
     }
     const gain = ctx.createGain()
     gain.gain.value = 0 // fade-in (applyLevels) — elak bunyi "pop" mengejut pada IEM
@@ -595,6 +602,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
             <span>Freq Hz</span>
             <span>Gain dB</span>
             <span>Q</span>
+            <span style={{ width: 46 }}>Side</span>
           </div>
         )}
         {filters.length === 0 && <p className="hint">No filters yet. Pick a target and press ⚡ AutoEQ, add one manually, or right-click the graph to place a node.</p>}
@@ -614,6 +622,11 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
               ? <span className="gain-na" title="Low-pass, high-pass and notch filters have no gain setting">—</span>
               : <NumField value={f.gain} onCommit={(v) => editFilter(i, 'gain', v)} limits={FIELD_LIMITS.gain} step="0.5" label={`Filter ${i + 1} gain (dB)`} />}
             <NumField value={f.q} onCommit={(v) => editFilter(i, 'q', v)} limits={FIELD_LIMITS.q} step="0.1" label={`Filter ${i + 1} Q`} />
+            <select className="ch-select" value={channelOf(f) || ''} onChange={(e) => editFilter(i, 'ch', e.target.value || undefined)} aria-label={`Filter ${i + 1} ear`} title="Both ears, or only left / right">
+              <option value="">L+R</option>
+              <option value="L">L</option>
+              <option value="R">R</option>
+            </select>
             <button className="rm" onClick={() => removeFilter(i)} aria-label={`Remove filter ${i + 1}`} title="Remove filter">×</button>
           </div>
         ))}

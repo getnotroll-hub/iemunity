@@ -16,7 +16,7 @@ export function makeBackup({ model, productName, vendorId, productId, filters, p
     vendorId: Number.isFinite(vendorId) ? vendorId : undefined,
     productId: Number.isFinite(productId) ? productId : undefined,
     preamp: Number.isFinite(+preamp) ? +preamp : 0,
-    filters: (filters || []).map((f) => ({ type: f.type, freq: f.freq, gain: f.gain, q: f.q, enabled: f.enabled !== false }))
+    filters: (filters || []).map((f) => ({ type: f.type, freq: f.freq, gain: f.gain, q: f.q, enabled: f.enabled !== false, ...(f.ch ? { ch: f.ch } : {}) }))
   }
 }
 

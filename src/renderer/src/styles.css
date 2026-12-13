@@ -404,10 +404,32 @@ h3 { margin-top: 18px; }
 .main-bottom .card { margin-top: 12px; }
 .main-bottom .card .manage { margin-top: 0; }
 /* muat dalam lebar kad (sidebar 360px − pad) */
-.card .filter-row input[type="number"] { width: 58px; }
-.card .filter-head span { width: 58px; }
+/* satu baris: tiga medan nombor berkongsi ruang yang tinggal supaya pilihan sisi dan butang buang tidak terpotong */
+.card .filter-row { gap: 3px; }
+.card .filter-row input[type="checkbox"] { flex: none; margin: 0; }
+.card .filter-row input[type="number"] { flex: 1 1 0; min-width: 0; width: 0; padding: 5px 3px; -moz-appearance: textfield; appearance: textfield; }
+.card .filter-row input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.card .filter-row input[type="number"]:first-of-type { flex-grow: 1.35; }
+.card .filter-row select { width: 47px; padding: 5px 1px; }
+.card .filter-row select.ch-select { width: 45px; }
+.card .filter-row .rm, .card .filter-row .gain-na { flex: none; }
+.card .filter-row .gain-na { flex: 1 1 0; text-align: center; }
+.card .filter-row .rm { padding: 2px 3px; }
+.card .filter-head span { flex: 1 1 0; width: auto; min-width: 0; }
+.card .filter-head span:first-child { flex: none; width: 13px; }
+.card .filter-head span:nth-child(2) { flex: none; width: 47px; }
+.card .filter-head span:nth-child(3) { flex-grow: 1.35; }
+.card .filter-head span:last-child { flex: none; width: 62px; }
 .card .filters { overflow-x: hidden; margin-top: 0; }
 .card .autoeq select { max-width: none; flex: 1 1 100%; }
 .card .manage th, .card .manage td { padding: 5px 6px; }
 /* senarai pangkalan data dalam bekas ber-border seperti kad lain */
 .brand-list, .model-list { border: 1px solid var(--border-strong); border-radius: 10px; background: var(--card-bg); padding: 4px; }
+
+/* panduan kali pertama */
+.guide { display: flex; align-items: flex-start; gap: 8px; border: 1px solid var(--accent); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; font-size: 12.5px; }
+.guide ol { display: flex; flex-wrap: wrap; gap: 6px 22px; list-style: none; margin: 0; padding: 0; flex: 1; }
+.guide li { display: flex; align-items: center; gap: 8px; }
+.guide li.done > span { color: var(--text-3); }
+.guide-n { font-weight: 700; color: var(--accent); }
+.guide-close { background: transparent; border: none; font-size: 16px; }
