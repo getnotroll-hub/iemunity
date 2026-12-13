@@ -103,6 +103,9 @@ function fetchPublic(urlStr, opts = {}, ms = 20000) {
         })
         res.on('error', reject)
       })
+      // tamat masa idle sahaja tak cukup: pelayan boleh menitis byte perlahan-lahan. Tarikh akhir keseluruhan juga dikenakan.
+      const deadline = setTimeout(() => req.destroy(new Error('timed out')), ms)
+      req.on('close', () => clearTimeout(deadline))
       req.on('timeout', () => req.destroy(new Error('timed out')))
       req.on('error', reject)
       req.end()
