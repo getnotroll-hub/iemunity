@@ -1,9 +1,10 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { HID_DEVICE_CONFIG, SERIAL_DEVICE_CONFIG, matchHidDevice, resolveConstraints } from './deviceConfig'
-import { warn } from './log'
+import { warn, getLog } from './log'
+import { buildDeviceReport, ISSUES_URL } from './deviceReport'
 import Card from './components/Card'
 import { compareEq } from './eqCompare'
-import { calcPreamp } from './dsp'
+import { calcPreamp, hasChannelFilters } from './dsp'
 import { HANDLER_CAPS, canVerifyPush, balanceLabel } from './deviceStatus'
 import { makeBackup } from './deviceBackup'
 import {
@@ -12,7 +13,7 @@ import {
   walkplayFilterPacket, walkplayGainPacket, WALKPLAY_COMMIT, NEUTRAL_FILTER, verifyReadback,
   KTM_CLEAR_PACKET, KTM_COMMIT_PACKET, ktmBandPackets, ktmPregainPacket,
   moondropFilterPacket, moondropCoeffPacket, moondropPregainPacket, MOONDROP_SAVE_PACKET,
-  fosiFilterPacket, fosiSelectPacket, fosiApplyPacket, fosiCommitPacket, jdsCommand
+  fosiFilterPacket, fosiSelectPacket, fosiApplyPacket, fosiCommitPacket, jdsCommand, moondropParseSlot
 } from './devicePackets'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -236,6 +237,25 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
   const [slot, setSlot] = useState(-1)
   const [busy, setBusy] = useState(false)
   const devRef = useRef(null)
+  // sejarah mesej untuk laporan dongle
+  const history = useRef([])
+  useEffect(() => { if (status) history.current = [...history.current, status].slice(-12) }, [status])
+  const [reportMsg, setReportMsg] = useState('')
+  const copyReport = async () => {
+    const d = devRef.current
+    if (!d) return
+    try {
+      const appInfo = await window.api?.appInfo?.()
+      await navigator.clipboard.writeText(buildDeviceReport({
+        appVersion: appInfo?.version, model: d.model, handler: d.handler, productName: d.rawDevice?.productName,
+        vendorId: d.rawDevice?.vendorId, productId: d.rawDevice?.productId, constraints: d.constraints, slot,
+        messages: history.current, log: getLog()
+      }))
+      setReportMsg('Report copied — paste it into a new GitHub issue')
+    } catch (e) {
+      setReportMsg(`Could not copy the report: ${e.message}`)
+    }
+  }
   const responseWaiter = useRef(null)
   // Hasil Pull terakhir. `captureOnly` = baca tanpa mengubah penyunting (dipakai untuk sandaran sebelum Push).
   const lastPulledRef = useRef(null)
@@ -544,6 +564,11 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       setStatus(`Device supports only PK / LSQ / HSQ filters — disable or remove the ${unsupported.map((f) => f.type).join('/')} filter(s) before pushing`)
       return false
     }
+    if (hasChannelFilters(filters)) {
+      pushFailedRef.current = true
+      setStatus('This dongle cannot hold separate left and right filters — set them to L+R or disable them before pushing')
+      return false
+    }
     // Gandaan di luar had peranti TAK dikapit senyap: tolak Push dengan mesej jelas.
     const gMax = d.constraints?.maxGain ?? null
     const gMin = d.constraints?.minGain ?? null
@@ -831,22 +856,15 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
           await sendReport(device, WP.REPORT_ID, [MD.READ, 0x09, 0x18, 0x00, i, 0x00])
           data = await p
         }
-        if (!data) {
+        const parsed = moondropParseSlot(data)
+        if (!parsed) {
           responseWaiter.current = null
           warn('moondrop pull incomplete', new Error(`no answer for slot ${i + 1}`))
           setStatus(`Pull incomplete — the dongle did not answer for slot ${i + 1}. Nothing was changed; try again`)
           setBusy(false)
           return
         }
-        if (data && data.length >= 34) {
-          const freq = data[27] | (data[28] << 8)
-          let qRaw = data[29] | (data[30] << 8)
-          if (qRaw > 0x7fff) qRaw -= 0x10000
-          let gRaw = data[31] | (data[32] << 8)
-          if (gRaw > 0x7fff) gRaw -= 0x10000
-          const type = data[33] === 1 ? 'LSQ' : data[33] === 3 ? 'HSQ' : 'PK'
-          if (freq > 10 && freq < 24000) out.push({ type, freq, q: qRaw / 256, gain: gRaw / 256, enabled: true })
-        }
+        out.push(parsed)
         await sleep(50)
       }
       responseWaiter.current = null
@@ -1059,6 +1077,12 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
             <button disabled={busy} onClick={pullLocked}>⬇ Pull from device</button>
           </div>
           <p className="hint">Push writes {Math.min(filters.filter((f) => f.enabled !== false).length, connected.constraints?.maxFilters ?? 10)} filters + pre-amp {(preamp || 0).toFixed(1)} dB to the device DSP.</p>
+
+          <div className="row">
+            <button onClick={copyReport} title="Copies device details and recent messages, so a problem or a success can be reported">📋 Copy dongle report</button>
+          </div>
+          {reportMsg && <p className="hint" role="status">{reportMsg}</p>}
+          <p className="hint">Tried it on your dongle? Report how it went at <code data-no-translate>{ISSUES_URL}</code></p>
 
           {/* WalkPlay device extras: DAC filter, gain mode, work mode, mic gain, balance */}
           {devRef.current?.handler === 'walkplay' && (

@@ -128,7 +128,7 @@ export async function buildReport({ svg, theme, curves, target, targetName, eqFi
       ctx.fillStyle = C.text
       ctx.font = font(27)
       const gain = ['LP', 'HP', 'NO'].includes(f.type) ? '' : `   ${sign(+f.gain)} dB`
-      ctx.fillText(`${String(i + 1).padStart(2, ' ')}   ${f.type.padEnd(3, ' ')}   ${Math.round(f.freq)} Hz${gain}   Q ${(+f.q).toFixed(2)}`, cx, cy)
+      ctx.fillText(`${String(i + 1).padStart(2, ' ')}   ${f.type.padEnd(3, ' ')}   ${Math.round(f.freq)} Hz${gain}   Q ${(+f.q).toFixed(2)}${f.ch ? `   ${f.ch}` : ''}`, cx, cy)
     })
   }
 

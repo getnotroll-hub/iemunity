@@ -31,7 +31,7 @@ function MiniChart({ cmp }) {
   )
 }
 
-const fmt = (f) => (f ? `${f.type} ${Math.round(f.freq)} Hz ${['LP', 'HP', 'NO'].includes(f.type) ? '' : `${f.gain > 0 ? '+' : ''}${(+f.gain).toFixed(1)} dB `}Q ${(+f.q).toFixed(2)}` : '—')
+const fmt = (f) => (f ? `${f.type} ${Math.round(f.freq)} Hz ${['LP', 'HP', 'NO'].includes(f.type) ? '' : `${f.gain > 0 ? '+' : ''}${(+f.gain).toFixed(1)} dB `}Q ${(+f.q).toFixed(2)}${f.ch ? ` · ${f.ch}` : ''}` : '—')
 
 // sources = [{ id, label, filters, preamp }] — pilihan untuk A. current = { filters, preamp } = B.
 export default function EqCompare({ sources, current }) {

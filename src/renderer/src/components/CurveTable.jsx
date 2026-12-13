@@ -23,7 +23,7 @@ export default function CurveTable({ t, curves, maskNames, eqForCurve, setCurveF
             <td>{rigLabel(c.rig)}</td>
             <td>
               {(c.channels && (c.channels.L || c.channels.R)) ? (
-                <select value={c.channelMode} onChange={(e) => changeChannel(curves.indexOf(c), e.target.value)}>
+                <select aria-label={`Channel of ${c.name}`} value={c.channelMode} onChange={(e) => changeChannel(curves.indexOf(c), e.target.value)}>
                   {c.channels.L && <option value="L">L</option>}
                   {c.channels.R && <option value="R">R</option>}
                   {c.channels.L && c.channels.R && <option value="avg">Avg</option>}
@@ -31,7 +31,7 @@ export default function CurveTable({ t, curves, maskNames, eqForCurve, setCurveF
               ) : '—'}
             </td>
             <td>
-              <select value={c.dash} onChange={(e) => setCurveField(c.id || c.name, 'dash', e.target.value)}>
+              <select aria-label={`Line style of ${c.name}`} value={c.dash} onChange={(e) => setCurveField(c.id || c.name, 'dash', e.target.value)}>
                 <option value="solid">Solid</option>
                 <option value="dashed">Dashed</option>
                 <option value="dotted">Dotted</option>
@@ -39,7 +39,7 @@ export default function CurveTable({ t, curves, maskNames, eqForCurve, setCurveF
               </select>
             </td>
             <td>
-              <select value={c.weight} onChange={(e) => setCurveField(c.id || c.name, 'weight', +e.target.value)}>
+              <select aria-label={`Line weight of ${c.name}`} value={c.weight} onChange={(e) => setCurveField(c.id || c.name, 'weight', +e.target.value)}>
                 {[1, 1.5, 2.2, 3, 4].map((w) => <option key={w} value={w}>{w}</option>)}
               </select>
             </td>

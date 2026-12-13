@@ -56,6 +56,8 @@ const ev = async (expression) => {
   return r.result.result.value
 }
 await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable')
+// clipboard needs a focused document; without this the check fails whenever the person is using another window
+await send('Emulation.setFocusEmulationEnabled', { enabled: true })
 
 const helpers = `
 window.__setInput = (el, v) => { const s = Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value').set; s.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })) };
@@ -251,6 +253,49 @@ await ev(`window.__btn('Push to device').click()`)
 await sleep(9000)
 const pushMsg = await ev(`[...document.querySelectorAll('#panel-device p.status')].map((p) => p.textContent).join(' | ')`)
 ok('push to a self-disconnecting dongle is not reported as a failure', /^Pushed \d+ filters/.test(pushMsg) && !/could not be read back to verify it — check|NOT verified|failed/.test(pushMsg), pushMsg)
+
+// ── I5. guide, averaging, left/right filters, before-EQ line, dongle report ──
+await ev(`window.__btn('Connect USB (HID)') && window.__btn('Connect USB (HID)').click()`)
+await sleep(700)
+ok('dongle report button is offered for a connected dongle', await ev(`!!window.__btn('Copy dongle report')`))
+await send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] })
+await ev(`window.__btn('Copy dongle report').click()`)
+await sleep(600)
+const repMsg = await ev(`[...document.querySelectorAll('#panel-device [role=status], #panel-device p.status')].map((p) => p.textContent).join(' | ')`)
+ok('dongle report is copied', /Report copied/.test(repMsg), repMsg)
+ok('getting started guide is shown', await ev(`!!document.querySelector('.guide')`))
+await ev(`(() => { const dt = new DataTransfer(); dt.items.add(new File(['frequency,spl\\n20,3\\n100,2\\n1000,0\\n3000,6\\n10000,-1\\n20000,-4'], 'AvgTest.csv')); document.querySelector('main').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })) })()`)
+await sleep(800)
+await tab('tools')
+const before = await ev(`document.querySelectorAll('table.manage [aria-label^="Remove "]').length`)
+await ev(`[...document.querySelectorAll('.average input[type=checkbox]')].forEach((c) => c.click())`)
+await sleep(200)
+await ev(`window.__btn('Add average').click()`)
+await sleep(700)
+const after = await ev(`document.querySelectorAll('table.manage [aria-label^="Remove "]').length`)
+ok('average of the graphed curves is added', before >= 2 && after === before + 1, before + ' -> ' + after)
+await tab('eq')
+await ev(`window.__setInput(document.querySelector('#panel-eq select'), document.querySelector('#panel-eq select').options[1].value)`)
+await ev(`window.__btn('+ Add filter').click()`)
+await sleep(300)
+await ev(`(() => { const s = [...document.querySelectorAll('select[aria-label$=" ear"]')].at(-1); window.__setInput(s, 'L') })()`)
+await sleep(500)
+ok('graph keeps a before-EQ line for the card', await ev(`!!document.querySelector('.graph-svg .pre-eq[display="none"]')`))
+await tab('tools')
+await sleep(400)
+ok('formats that cannot hold left/right are not offered', /Only formats that keep separate/.test(await ev(`document.querySelector('#panel-tools').innerText`)))
+await ev(`window.__btn('Apply to Equalizer APO').click()`)
+await sleep(900)
+const apoText = fs.readFileSync(path.join(apoDir, 'iemunity.txt'), 'utf8')
+ok('APO file has a left channel block and resets to all', /Channel: L\n/.test(apoText) && /Channel: all/.test(apoText), JSON.stringify(apoText))
+await tab('eq')
+await ev(`window.__btn('▶ Play').click()`)
+await sleep(900)
+ok('audition plays with a left-only filter', await ev(`!!window.__btn('■ Stop')`))
+await ev(`window.__btn('■ Stop').click()`)
+await ev(`document.querySelector('.guide-close').click()`)
+await sleep(300)
+ok('guide stays closed', await ev(`!document.querySelector('.guide') && localStorage.getItem('guideClosed') === 'true'`))
 
 // ── J. final: no new errors ──
 ok('no NEW CSP violations after interaction', cspErrs().length === cspBaseline0 + 1, JSON.stringify(cspErrs().map((e) => e.params.entry?.text || '')).slice(0, 300))

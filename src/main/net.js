@@ -35,3 +35,19 @@ export function isPrivateAddress(ip) {
   if (mapped) return isPrivateAddress(mapped[1])
   return v6.check(s, 'ipv6') // true = disekat (di luar unicast global atau julat khas)
 }
+
+// Kebenaran Chromium yang app gunakan. 'media' hanya untuk SEMAKAN (nama peranti audio), tak pernah membuka mikrofon.
+const GRANTED = new Set(['hid', 'serial', 'clipboard-sanitized-write'])
+export const allowPermission = (permission, kind) => GRANTED.has(permission) || (kind === 'check' && permission === 'media')
+
+// Baca badan respons dengan had saiz (fail ukuran / EQ kecil sahaja)
+export async function readLimited(res, max = 8 * 1024 * 1024) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of res.body) {
+    size += chunk.byteLength
+    if (size > max) throw new Error('The file is too large to import')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks).toString('utf-8')
+}

@@ -1,4 +1,4 @@
-import { filterChainDb } from './dsp'
+import { filterChainDb, hasChannelFilters, channelOf } from './dsp'
 
 // ── Banding dua keadaan EQ (A vs B): lengkung gabungan (termasuk pre-amp), perbezaan, dan baris penapis sebelah-menyebelah ──
 // Dipakai oleh panel "Compare EQ" (preset/profil vs EQ semasa) dan oleh status sinkron peranti (peranti vs EQ aplikasi).
@@ -11,13 +11,13 @@ export function logGrid(n = 120, from = 20, to = 20000) {
 
 const active = (filters) => (filters || []).filter((f) => f && f.enabled !== false)
 
-export function eqResponse(filters, preamp, grid) {
+export function eqResponse(filters, preamp, grid, side) {
   const fl = active(filters)
-  return grid.map((f) => filterChainDb(fl, f) + (preamp || 0))
+  return grid.map((f) => filterChainDb(fl, f, 48000, side) + (preamp || 0))
 }
 
 const sameFilter = (a, b, tol) =>
-  !!a && !!b && a.type === b.type &&
+  !!a && !!b && a.type === b.type && channelOf(a) === channelOf(b) &&
   Math.abs(a.freq - b.freq) <= tol.freq * Math.max(1, a.freq / 1000) &&
   Math.abs((a.gain || 0) - (b.gain || 0)) <= tol.gain &&
   Math.abs(a.q - b.q) <= tol.q
@@ -33,6 +33,13 @@ export function compareEq(a, b, { points = 120, tolDb = 0.1, tolFilter = { freq:
   for (const d of diff) {
     if (Math.abs(d) > Math.abs(maxDiff)) maxDiff = d
     sq += d * d
+  }
+  // dengan filter per telinga, purata boleh sama sedangkan setiap telinga berbeza
+  if (hasChannelFilters(a.filters) || hasChannelFilters(b.filters)) {
+    for (const side of ['L', 'R']) {
+      const sa = eqResponse(a.filters, a.preamp, grid, side)
+      eqResponse(b.filters, b.preamp, grid, side).forEach((v, i) => { if (Math.abs(v - sa[i]) > Math.abs(maxDiff)) maxDiff = v - sa[i] })
+    }
   }
   const fa = active(a.filters)
   const fb = active(b.filters)

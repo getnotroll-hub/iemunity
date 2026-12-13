@@ -1,7 +1,9 @@
 import React, { useState, useRef, useCallback } from 'react'
-import { graphicEqToText, eqToAutoEqParametric, eqToSquigParametric, eqToEqualizerApo } from './dsp'
+import { graphicEqToText, eqToAutoEqParametric, eqToSquigParametric, eqToEqualizerApo, hasChannelFilters } from './dsp'
 import { parseAnyEq } from './eqImport'
 import { buildFirTaps, encodeWavFloat32, firConfigLine, FIR_RATE } from './firExport'
+
+const NO_CHANNELS = 'This format cannot hold separate left and right filters — export for Equalizer APO, or set the filters to L+R'
 
 // ── Universal EQ format export/import ──
 // Squig.link / AutoEq / Wavelet / Peace format (.parametric / txt)
@@ -13,6 +15,7 @@ export function UniversalEqPanel({ filters, preamp, onFiltersFromDevice }) {
   const [msg, setMsg] = useState('')
   const exportUniversal = async () => {
     if (!window.api) return
+    if (hasChannelFilters(filters)) { setMsg(NO_CHANNELS); return }
     const txt = eqToSquigParametric(filters, preamp)
     await window.api.saveText('eq.parametric', txt)
   }
@@ -56,6 +59,7 @@ export function ApoExport({ filters, preamp }) {
     if (!window.api?.saveBinary) return
     const active = filters.filter((f) => f.enabled !== false)
     if (!active.length) { setFirMsg('Create some EQ filters first'); return }
+    if (hasChannelFilters(active)) { setFirMsg(NO_CHANNELS); return }
     const taps = buildFirTaps(filters, preamp, { taps: 4096 })
     const wav = encodeWavFloat32(taps, FIR_RATE)
     const name = 'iemunity-fir.wav'
@@ -157,14 +161,16 @@ export function buildProfiles(filters, preamp) {
     { id: 'graphic', file: 'GraphicEQ.txt', label: 'Wavelet · JamesDSP (Android)', hint: 'GraphicEQ, 127 bands', text: graphicEqToText(filters, preamp) },
     { id: 'apo', file: 'config.txt', label: 'Equalizer APO · Peace (Windows)', hint: 'PC-wide EQ config', text: eqToEqualizerApo(filters, preamp) },
     { id: 'squig', file: 'squig.link-parametric.txt', label: 'squig.link / universal', hint: 'Parametric text (LSQ/HSQ)', text: eqToSquigParametric(filters, preamp) },
-    { id: 'json', file: 'filters.json', label: 'IEMunity JSON', hint: 'Filters + pre-amp', text: JSON.stringify({ preamp, filters: active.map(({ type, freq, gain, q }) => ({ type, freq, gain, q })) }, null, 2) }
+    { id: 'json', file: 'filters.json', label: 'IEMunity JSON', hint: 'Filters + pre-amp', text: JSON.stringify({ preamp, filters: active.map(({ type, freq, gain, q, ch }) => ({ type, freq, gain, q, ch })) }, null, 2) }
   ]
 }
 
 export function ExportProfiles({ filters, preamp, curveName }) {
   const [msg, setMsg] = useState('')
   const active = filters.filter((f) => f.enabled !== false)
-  const profiles = buildProfiles(filters, preamp)
+  // format tanpa saluran dikeluarkan daripada senarai bila EQ ada filter per telinga (bukan dibuang senyap)
+  const split = hasChannelFilters(filters)
+  const profiles = buildProfiles(filters, preamp).filter((p) => !split || p.id === 'apo' || p.id === 'json')
   const base = (curveName || 'EQ').replace(/[<>:"/\\|?*]/g, '_')
 
   const saveAll = async () => {
@@ -184,6 +190,7 @@ export function ExportProfiles({ filters, preamp, curveName }) {
       <div className="row">
         <button className="primary" onClick={saveAll} disabled={!active.length} title={active.length ? '' : 'Create some EQ filters first'}>⬇ Export all formats to folder…</button>
       </div>
+      {split && <p className="hint">Only formats that keep separate left and right filters are listed.</p>}
       <ul className="quick-list">
         {profiles.map((p) => (
           <li key={p.id} className="export-item">
@@ -239,13 +246,13 @@ export function CrossoverSim({ curves, onResult }) {
     <div className="crossover">
       <p className="hint">Blend sub-bass from one IEM with the rest of another IEM's tuning.</p>
       <div className="row">
-        <select value={lowSrc} onChange={(e) => setLowSrc(e.target.value)}>
+        <select aria-label="Low/bass source" value={lowSrc} onChange={(e) => setLowSrc(e.target.value)}>
           <option value="">Low/bass source…</option>
           {curves.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
         </select>
       </div>
       <div className="row">
-        <select value={highSrc} onChange={(e) => setHighSrc(e.target.value)}>
+        <select aria-label="High/mids source" value={highSrc} onChange={(e) => setHighSrc(e.target.value)}>
           <option value="">High/mids source…</option>
           {curves.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
         </select>
@@ -347,7 +354,7 @@ export function HearingTest({ onProfileSave }) {
         ))}
       </div>
       <div className="row">
-        <select defaultValue="" onChange={(e) => { if (e.target.value) { markThreshold(nearestBand(freq), +e.target.value); e.target.value = '' } }}>
+        <select aria-label="Mark threshold for current frequency" defaultValue="" onChange={(e) => { if (e.target.value) { markThreshold(nearestBand(freq), +e.target.value); e.target.value = '' } }}>
           <option value="">Mark threshold for current freq…</option>
           <option value="0">Normal (0)</option>
           <option value="1">Mild loss (+10dB needed)</option>

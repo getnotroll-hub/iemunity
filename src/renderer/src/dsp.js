@@ -54,9 +54,9 @@ export const FILTER_TYPES = ['PK', 'LSQ', 'HSQ', 'LP', 'HP', 'NO']
 export const GAINLESS_TYPES = ['LP', 'HP', 'NO']
 
 // Koefisien cascade [b0,b1,b2,a1,a2] bagi filter yang aktif, pada kadar sampel tertentu — untuk AudioWorklet
-export function eqCascadeCoeffs(filters, fs = 48000) {
+export function eqCascadeCoeffs(filters, fs = 48000, side) {
   const out = []
-  for (const f of filters) {
+  for (const f of side ? filtersFor(filters, side) : filters) {
     if (f.enabled === false) continue
     const [b0, b1, b2, , a1, a2] = biquadCoeffs(f.type, f.freq, f.gain, f.q, fs)
     out.push([b0, b1, b2, a1, a2])
@@ -80,7 +80,19 @@ export function biquadDb(coeffs, freq, fs = 48000) {
   return 20 * Math.log10(num / den || 1e-12)
 }
 
-export function filterChainDb(filters, freq, fs = 48000) {
+// ── Saluran: filter.ch = 'L' | 'R' (tiada = kedua-dua telinga) ──
+export const channelOf = (f) => (f.ch === 'L' || f.ch === 'R' ? f.ch : undefined)
+export const hasChannelFilters = (filters) => (filters || []).some((f) => f.enabled !== false && channelOf(f))
+export const filtersFor = (filters, side) => filters.filter((f) => !channelOf(f) || channelOf(f) === side)
+
+// side = 'L' | 'R'; tanpa side, EQ dengan filter per saluran memberi purata kedua-dua telinga
+export function filterChainDb(filters, freq, fs = 48000, side) {
+  if (side) return chainDb(filtersFor(filters, side), freq, fs)
+  if (hasChannelFilters(filters)) return (chainDb(filtersFor(filters, 'L'), freq, fs) + chainDb(filtersFor(filters, 'R'), freq, fs)) / 2
+  return chainDb(filters, freq, fs)
+}
+
+function chainDb(filters, freq, fs) {
   let db = 0
   for (const f of filters) {
     if (f.enabled === false) continue
@@ -89,8 +101,8 @@ export function filterChainDb(filters, freq, fs = 48000) {
   return db
 }
 
-export function applyFiltersToPoints(points, filters, fs = 48000) {
-  return points.map(([f, v]) => [f, v + filterChainDb(filters, f, fs)])
+export function applyFiltersToPoints(points, filters, fs = 48000, side) {
+  return points.map(([f, v]) => [f, v + filterChainDb(filters, f, fs, side)])
 }
 
 function interp(points, f) {
@@ -267,9 +279,12 @@ export function autoEQ(measurement, target, opts = {}) {
 // Boost puncak (dB) rantai filter merentasi 20Hz–20kHz — asas pre-amp & ramalan clipping
 export function eqPeakBoostDb(filters) {
   let maxBoost = 0
+  const sides = hasChannelFilters(filters) ? ['L', 'R'] : [undefined]
   for (let f = 20; f <= 20000; f *= 1.02) {
-    const db = filterChainDb(filters, f)
-    if (db > maxBoost) maxBoost = db
+    for (const side of sides) {
+      const db = filterChainDb(filters, f, 48000, side)
+      if (db > maxBoost) maxBoost = db
+    }
   }
   return maxBoost
 }
@@ -380,11 +395,19 @@ export function eqToSquigParametric(filters, preamp) {
 export function eqToEqualizerApo(filters, preamp) {
   let out = `Preamp: ${(preamp || 0).toFixed(1)} dB\n`
   let n = 0
-  for (const f of filters) {
-    if (f.enabled === false) continue
+  const line = (f) => {
     n++
     const gainPart = ['LP', 'HP', 'NO'].includes(f.type) ? '' : ` Gain ${(+f.gain).toFixed(1)} dB`
     out += `Filter ${n}: ON ${AUTOEQ_TYPE[f.type] || 'PK'} Fc ${(+f.freq).toFixed(1)} Hz${gainPart} Q ${(+f.q).toFixed(2)}\n`
+  }
+  const on = filters.filter((f) => f.enabled !== false)
+  on.filter((f) => !channelOf(f)).forEach(line)
+  if (hasChannelFilters(on)) {
+    for (const side of ['L', 'R']) {
+      const own = on.filter((f) => channelOf(f) === side)
+      if (own.length) { out += `Channel: ${side}\n`; own.forEach(line) }
+    }
+    out += 'Channel: all\n' // supaya Include selepas ini tidak terhad kepada satu saluran
   }
   return out
 }
@@ -395,7 +418,17 @@ export function parseEqText(text) {
   let preamp = 0
   const pm = text.match(/Preamp:\s*(-?[\d.]+)/i)
   if (pm) preamp = parseFloat(pm[1])
+  let side // blok "Channel:" semasa (Equalizer APO)
+  let skip = false
   for (const line of lines) {
+    const channel = line.match(/^\s*Channel\s*:\s*(.+?)\s*$/i)
+    if (channel) {
+      const c = channel[1].toUpperCase()
+      side = c === 'L' || c === 'R' ? c : undefined
+      skip = !side && c !== 'ALL' && c !== 'L R' // saluran surround: tiada padanan dalam app
+      continue
+    }
+    if (skip) continue
     // "Filter 1: ON PK …" (AutoEq/Poweramp) DAN "Filter: ON PK …" (config.txt Equalizer APO — tiada nombor) — dulu hanya yang pertama
     if (!/^\s*Filter\s*\d*\s*:/i.test(line)) continue
     const fc = line.match(/Fc\s+([\d.]+)\s*Hz/i)
@@ -426,7 +459,8 @@ export function parseEqText(text) {
         freq: parseFloat(fc[1]),
         gain: g ? parseFloat(g[1]) : 0,
         q: qv,
-        enabled: !off && on
+        enabled: !off && on,
+        ...(side ? { ch: side } : {})
       })
     }
   }

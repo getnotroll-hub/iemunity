@@ -13,6 +13,7 @@ import DeviceSync from './components/DeviceSync'
 import DeviceCapabilities from './components/DeviceCapabilities'
 import DeviceBackups from './components/DeviceBackups'
 import Card from './components/Card'
+import GettingStarted from './components/GettingStarted'
 import { HANDLER_CAPS } from './deviceStatus'
 import { makeBackup, parseBackup, backupFileName } from './deviceBackup'
 import { usePersisted } from './hooks/usePersisted'
@@ -35,6 +36,8 @@ import { useUpdater } from './hooks/useUpdater'
 import { useShortcuts, SHORTCUTS } from './hooks/useShortcuts'
 import { useDeviceContext, useAutoProfiles } from './hooks/useAutoProfiles'
 
+// lengkung yang memaparkan saluran L atau R menunjukkan filter saluran itu; 'avg' menunjukkan purata
+const sideOf = (c) => (c.channelMode === 'L' || c.channelMode === 'R' ? c.channelMode : undefined)
 const COLORS = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#9575cd', '#4db6ac', '#e57373', '#ba68c8', '#a1887f', '#90a4ae', '#ffd54f', '#64b5f6']
 // warna pertama yang belum dipakai — `cs.length % 12` bagi warna sama bila curve tengah dibuang
 const nextColor = (cs) => COLORS.find((c) => !cs.some((x) => x.color === c)) || COLORS[cs.length % COLORS.length]
@@ -75,6 +78,7 @@ export default function App() {
   const [deviceConstraints, setDeviceConstraints] = useState(null)
   const devicePushRef = useRef(null)
   const devicePullRef = useRef(null)
+  const [guideClosed, setGuideClosed] = usePersisted('guideClosed', false)
   const [autoBackup, setAutoBackup] = usePersisted('deviceAutoBackup', true)
   const [backupTick, setBackupTick] = useState(0)
   const [deviceConnected, setDeviceConnected] = useState(false)
@@ -493,7 +497,7 @@ export default function App() {
   )
   // attach eq db function to curve for graph preview
   const graphCurves = useMemo(() => viewCurves.map((c) => (
-    c.eqFilters && c.eqFilters.length ? { ...c, _eqDbAt: (f) => filterChainDb(c.eqFilters, f, 48000) } : c
+    c.eqFilters && c.eqFilters.length ? { ...c, _eqDbAt: (f) => filterChainDb(c.eqFilters, f, 48000, sideOf(c)) } : c
   )), [viewCurves])
 
   const target = useMemo(() => {
@@ -759,7 +763,7 @@ export default function App() {
     const curve = viewCurves.find((c) => c.name === (maskNames?.[eqCurve?.name] || eqCurve?.name))
     const model = cardModel({
       curveName: curve?.name, filters: eqFilters, preamp: eqPreamp, targetName: target ? selectedTarget.replace(/^custom:/, '') : '',
-      curvePoints: curve?.points, targetPoints: target?.points ? adjustPoints(target.points, targetAdj) : null
+      side: curve ? sideOf(curve) : undefined, curvePoints: curve?.points, targetPoints: target?.points ? adjustPoints(target.points, targetAdj) : null
     })
     if (!svg || !curve || !model) { setStatus('Add a curve and at least one EQ filter before making an EQ card'); return }
     try {
@@ -1130,6 +1134,9 @@ export default function App() {
           onToggleSidebar={() => { autoCollapsed.current = false; setSidebarCollapsed(!sidebarCollapsed) }}
         />
 
+        {!guideClosed && (
+          <GettingStarted curves={curves} filters={eqFilters} onClose={() => setGuideClosed(true)} onGo={(id) => { setSidebarCollapsed(false); setActiveTab(id) }} />
+        )}
         <div className="graph-wrap">
         {curves.length === 0 && (
           <div className="empty-state">

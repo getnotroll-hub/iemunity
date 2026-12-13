@@ -4,7 +4,7 @@ import fs from 'fs'
 import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels, isMeasurementCacheFile } from './parsers'
 import { lookup as dnsLookup } from 'dns/promises'
 import https from 'node:https'
-import { isPrivateAddress } from './net'
+import { isPrivateAddress, allowPermission, readLimited } from './net'
 
 // Log amaran/ralat ke konsol DAN fail (userData/iemunity.log, dipusing pada 512 KB) — dulu banyak kegagalan ditelan senyap
 // sehingga punca masalah (cache rosak, sumber gagal, config APO tak boleh dibaca) mustahil dijejak.
@@ -536,10 +536,9 @@ app.whenReady().then(() => {
   })
   // Allow all HID devices to be listed in the picker (vendor filters are applied
   // by the renderer via requestDevice filters)
-  ses.setPermissionCheckHandler((_wc, permission, requestingOrigin, _mediaOrigin) => {
-    if (permission === 'hid' || permission === 'serial' || permission === 'media' || permission === 'clipboard-sanitized-write' || permission === 'clipboard-read') return true
-    return false
-  })
+  ses.setPermissionCheckHandler((_wc, permission) => allowPermission(permission, 'check'))
+  // tanpa pengendali ini Electron MELULUSKAN semua permintaan kebenaran
+  ses.setPermissionRequestHandler((_wc, permission, callback) => callback(allowPermission(permission, 'request')))
 
   loadSettings()
   createWindow()
@@ -884,7 +883,7 @@ ipcMain.handle('import-url', async (_event, url) => {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Only http(s) URLs are supported')
   const res = await fetchT(url, {}, 20000)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const content = await res.text()
+  const content = await readLimited(res)
   const clean = url.split(/[?#]/)[0]
   const ext = clean.split('.').pop().toLowerCase()
   return { name: clean.split(/[\\/]/).pop().replace(/\.[^.]+$/, ''), content, ext: ['csv', 'json', 'txt'].includes(ext) ? ext : 'csv' }

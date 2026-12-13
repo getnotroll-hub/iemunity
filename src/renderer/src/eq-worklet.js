@@ -7,7 +7,8 @@ class IemunityEq extends AudioWorkletProcessor {
     super()
     this.c = []
     this.z = []
-    this.port.onmessage = (e) => { this.c = (e.data && e.data.coeffs) || [] }
+    this.r = null // pekali telinga kanan bila berbeza
+    this.port.onmessage = (e) => { this.c = (e.data && e.data.coeffs) || []; this.r = (e.data && e.data.right) || null }
   }
   process(inputs, outputs) {
     const input = inputs[0]
@@ -19,9 +20,10 @@ class IemunityEq extends AudioWorkletProcessor {
       if (!this.z[ch]) this.z[ch] = new Float64Array(2 * 64)
       const z = this.z[ch]
       for (let i = 0; i < y.length; i++) y[i] = x[i]
-      const n = Math.min(this.c.length, 64)
+      const list = ch === 1 && this.r ? this.r : this.c
+      const n = Math.min(list.length, 64)
       for (let s = 0; s < n; s++) {
-        const k = this.c[s]
+        const k = list[s]
         const b0 = k[0], b1 = k[1], b2 = k[2], a1 = k[3], a2 = k[4]
         let z1 = z[2 * s], z2 = z[2 * s + 1]
         for (let i = 0; i < y.length; i++) {
