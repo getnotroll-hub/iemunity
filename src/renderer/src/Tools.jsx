@@ -124,7 +124,7 @@ export function ApoApply({ filters, preamp }) {
 
   // sinkron langsung: tulis semula 0.7s selepas edit terakhir
   React.useEffect(() => {
-    if (!live || !active.length) return undefined
+    if (!live) return undefined // semua penapis dimatikan pun mesti ditulis — kalau tidak APO kekal dengan EQ lama
     const t = setTimeout(() => apply(true), 700)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -140,7 +140,7 @@ export function ApoApply({ filters, preamp }) {
         <button disabled={busy || !info.active} onClick={off}>Turn off</button>
       </div>
       <label className="chk" style={{ marginTop: 6 }}>
-        <input type="checkbox" checked={live} disabled={!active.length} onChange={(e) => setLive(e.target.checked)} /> Keep in sync while I edit
+        <input type="checkbox" checked={live} disabled={!active.length && !live} onChange={(e) => setLive(e.target.checked)} /> Keep in sync while I edit
       </label>
       {msg && <p className="hint" role="status">{msg}</p>}
     </div>

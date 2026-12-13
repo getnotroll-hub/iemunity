@@ -48,6 +48,11 @@ export function smoothPoints(points, octaves) {
   })
 }
 
+// Anjakan paras sesuatu lengkung. Normalize dimatikan = tiada anjakan (dulu nilai "to" tetap dipakai, sasaran pula tidak)
+export function curveOffset(points, { normalize, normFreq, normDb }) {
+  return normalize ? (normDb || 0) - interp(points, normFreq) : 0
+}
+
 export function tiltPoints(points, tiltDbPerOct) {
   if (!tiltDbPerOct) return points
   return points.map(([f, v]) => [f, v + tiltDbPerOct * Math.log2(f / 1000)])
@@ -157,17 +162,12 @@ export default function Graph({ theme = 'dark', curves, target, targetAdj, bound
   }
 
   const processed = useMemo(() => {
-    const getOffset = (pts) => {
-      if (!normalize) return normDb || 0
-      const v = interp(pts, normFreq)
-      return (normDb || 0) - v
-    }
     const list = []
     for (const c of curves) {
       if (c.hidden || !c.points || c.points.length < 2) continue
       let pts = smoothing > 0 ? smoothPoints(c.points, smoothing) : [...c.points]
       // offset dikira pada processed points (smoothed kalau ada) — konsisten dengan target
-      const off = getOffset(pts)
+      const off = curveOffset(pts, { normalize, normFreq, normDb })
       pts = pts.map(([f, v]) => [f, v + off])
       if (c.eqFilters && c.eqFilters.length) {
         pts = pts.map(([f, v]) => [f, v + (c._eqDbAt ? c._eqDbAt(f) : 0)])

@@ -352,8 +352,16 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
     // fileRef sengaja TIDAK dikosongkan — dulu Stop → Play minta "Load track" semula
   }
 
+  // memulakan audio ialah async (worklet, dekod fail) — tanpa kunci, klik kedua memulakan bunyi yang tak boleh dihentikan
+  const starting = useRef(false)
   const play = async () => {
+    if (starting.current) return
     if (playing) { stopAll(); return }
+    starting.current = true
+    try { await startPlayback() } finally { starting.current = false }
+  }
+
+  const startPlayback = async () => {
     const ctx = ensureCtx()
     if (ctx.state === 'suspended') await ctx.resume()
     stopSource()

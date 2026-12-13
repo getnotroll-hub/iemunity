@@ -1,3 +1,21 @@
+import { sanitizeFilters } from './eqImport'
+
+// Lengkung daripada pautan kongsi / sesi / workspace: titik berangka sahaja, disusun; penapis dibersihkan
+export function cleanCurves(list) {
+  const out = []
+  for (const c of Array.isArray(list) ? list : []) {
+    if (!c || !c.name || !Array.isArray(c.points)) continue
+    const points = c.points
+      .filter(Array.isArray)
+      .map(([f, v]) => [+f, +v])
+      .filter(([f, v]) => Number.isFinite(f) && Number.isFinite(v) && f > 0)
+      .sort((a, b) => a[0] - b[0])
+    if (points.length < 2) continue
+    out.push({ ...c, name: String(c.name), points, eqFilters: sanitizeFilters(c.eqFilters) })
+  }
+  return out
+}
+
 // ── CSV/TXT parser ──
 // Menyokong: koma/semikolon/tab/ruang putih sebagai pemisah (eksport REW & ARTA ialah teks berpisah ruang/tab),
 // baris komen (* # // !), perpuluhan koma (3,2) bila pemisah bukan koma, header nama lajur, dan lajur fasa/THD

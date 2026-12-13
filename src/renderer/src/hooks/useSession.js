@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { warn } from '../log'
 import { safeSetItem, uid } from '../storage'
+import { cleanCurves } from '../data'
+import { sanitizeFilters } from '../eqImport'
 
 // Auto-simpan sesi graf (lengkung + EQ + tetapan paparan) — dipulihkan semasa dimulakan, disimpan (debounce) bila berubah.
 // `s` = nilai semasa; `set` = penetap { setCurves, setEqFilters, setEqPreamp, setEqForCurve, setSelectedTarget, setSmoothing, setNormFreq, setNormDb }.
@@ -37,11 +39,11 @@ export function useSession(s, set, setStatus) {
       const saved = JSON.parse(localStorage.getItem('session') || 'null')
       if (saved && Array.isArray(saved.curves) && saved.curves.length) {
         // validate: buang curves dengan points rosak/kosong
-        const valid = saved.curves.filter((c) => c && Array.isArray(c.points) && c.points.length > 1 && c.name)
+        const valid = cleanCurves(saved.curves)
         if (valid.length) {
           set.setCurves(valid.map((c) => ({ ...c, channels: c.channels || {}, id: c.id || uid() })))
-          set.setEqFilters(Array.isArray(saved.eq) ? saved.eq : [])
-          set.setEqPreamp(saved.eqPreamp || 0)
+          set.setEqFilters(sanitizeFilters(saved.eq))
+          set.setEqPreamp(+saved.eqPreamp || 0)
           // eqFor mesti padan dengan curve yang wujud — kalau tidak, clear
           const eqForValid = saved.eqFor && valid.some((c) => c.name === saved.eqFor)
           set.setEqForCurve(eqForValid ? saved.eqFor : '')
