@@ -167,7 +167,7 @@ export default function LibraryTab({ c }) {
           {updateInfo?.available && updateInfo.portable && <button className="primary" onClick={updater.openReleases}>⬇ Open download page (v{updateInfo.latest})</button>}
           {updateProgress && <span className="hint">{updateProgress.percent?.toFixed(0)}% ({updateProgress.mb} MB)</span>}
         </div>
-        {updateInfo?.available && !updateInfo.portable && (
+        {updater.downloaded && (
           <div className="row">
             <button onClick={updater.installUpdate}>⚡ Install &amp; restart</button>
           </div>

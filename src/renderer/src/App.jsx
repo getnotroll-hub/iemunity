@@ -16,7 +16,7 @@ import Card from './components/Card'
 import { HANDLER_CAPS } from './deviceStatus'
 import { makeBackup, parseBackup, backupFileName } from './deviceBackup'
 import { usePersisted } from './hooks/usePersisted'
-import { parseData, cleanCurves } from './data'
+import { parseData, cleanCurves, cleanView } from './data'
 import { sanitizeFilters } from './eqImport'
 import { filterChainDb, calcPreamp, interpolate, TARGET_CTRL_FREQS, denseFromControlPoints, eqToEqualizerApo } from './dsp'
 import { makeT, installDomTranslator, HTML_LANG, LANGS } from './i18n'
@@ -610,14 +610,15 @@ export default function App() {
     setEqFilters(sanitizeFilters(ws.eqFilters))
     setEqPreamp(+ws.eqPreamp || 0)
     setEqForCurve(ws.eqForCurve || '')
-    setSelectedTarget(ws.selectedTarget || '')
-    setSmoothing(ws.smoothing ?? 0.15)
+    const view = cleanView(ws)
+    setSelectedTarget(view.selectedTarget || '')
+    setSmoothing(view.smoothing ?? 0.15)
     setNormalize(!!ws.normalize)
-    setNormFreq(ws.normFreq || 1000)
-    setNormDb(ws.normDb || 0)
-    if (ws.xDomain) setXDomain(ws.xDomain)
-    if (ws.yDomain) setYDomain(ws.yDomain)
-    if (ws.targetAdj) setTargetAdj(ws.targetAdj)
+    setNormFreq(view.normFreq || 1000)
+    setNormDb(view.normDb || 0)
+    if (view.xDomain) setXDomain(view.xDomain)
+    if (view.yDomain) setYDomain(view.yDomain)
+    if (view.targetAdj) setTargetAdj(view.targetAdj)
     if (ws.showLabels !== undefined) setShowLabels(ws.showLabels)
     if (ws.inspector !== undefined) setInspector(ws.inspector)
     if (ws.showBands !== undefined) setShowBands(ws.showBands)
@@ -797,14 +798,15 @@ export default function App() {
     if (!raw) return
     try {
       const p = JSON.parse(raw)
-      setSmoothing(p.smoothing ?? 0.15)
+      const view = cleanView(p)
+      setSmoothing(view.smoothing ?? 0.15)
       setNormalize(!!p.normalize)
-      setNormFreq(p.normFreq || 1000)
-      setNormDb(p.normDb || 0)
-      if (p.xDomain) setXDomain(p.xDomain)
-      if (p.yDomain) setYDomain(p.yDomain)
-      if (p.targetAdj) setTargetAdj(p.targetAdj)
-      if (p.selectedTarget) setSelectedTarget(p.selectedTarget)
+      setNormFreq(view.normFreq || 1000)
+      setNormDb(view.normDb || 0)
+      if (view.xDomain) setXDomain(view.xDomain)
+      if (view.yDomain) setYDomain(view.yDomain)
+      if (view.targetAdj) setTargetAdj(view.targetAdj)
+      if (view.selectedTarget) setSelectedTarget(view.selectedTarget)
       for (const sc of p.curves || []) {
         if (sc.rig === 'custom' || sc.rig === 'sim') continue // tiada measurement dalam DB untuk fetch
         await addModel({ name: sc.name, rig: sc.rig, source: sc.source }) // source: tanpanya model AutoEq/squig yang salah boleh dipadan

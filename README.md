@@ -4,11 +4,18 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.5.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.6.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 ---
 
 ## 🆕 What's new
+
+**1.6.0**
+- **Shareable EQ card** — *Copy EQ card* / *Card* in the toolbar make one image with the graph after EQ, the filters, the fit score before and after, and a link to the project
+- **Crashes fixed** — a broken share link, state file, saved session or phone book entry is now ignored instead of crashing the app or emptying the database
+- **Dongle push** — FiiO dongles that disconnect after saving are no longer reported as a failed push (checked with a simulated device, not real hardware)
+- **Equalizer APO live sync** now follows when you disable every filter
+- **Also fixed** — double-clicking Play left a sound that could not be stopped; *Clear measurement cache* deleted the refreshed AutoEq index; curves shifted with *Normalize* off; *Unit Variance Compare* showed the wrong sign; export errors were silent; *Install & restart* appeared before the update was downloaded; L/R balance showed “R+0” before it was set
 
 **1.5.0**
 - **Device extras verified on hardware** — DAC filter, work mode, gain mode and mic gain on a CrinEar Protocol Max were read back, changed and restored (L/R balance has no read-back, so it stays unverified)
@@ -119,6 +126,7 @@ Device extras: DAC filter selection, gain mode, work mode, mic gain, L/R balance
 - Session auto-restore, workspace presets, EQ presets per IEM
 - **My Collection** — tags, 1–5 star ratings, notes, filter/sort, and *Auto-tag* from the frequency response
 - **PNG / PDF report** — graph, band levels, fit scores and your EQ on one page
+- **EQ card** — a ready-to-post image of your EQ: copy it to the clipboard or save it as PNG
 - **Library backup & restore** — favorites, collection, presets, targets, workspaces and settings in one file
 - Share links — full curve + EQ state in one base64 string
 - Light/dark themes + accent colors, resizable sidebar, layout that adapts to small windows

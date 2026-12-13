@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { squigBookToModels, bookToModels, isMeasurementCacheFile } from '../src/main/parsers'
 import { sanitizeFilters } from '../src/renderer/src/eqImport'
-import { cleanCurves } from '../src/renderer/src/data'
+import { cleanCurves, cleanView } from '../src/renderer/src/data'
+import { canVerifyPush, balanceLabel } from '../src/renderer/src/deviceStatus'
 import { curveOffset } from '../src/renderer/src/Graph'
 import { bandDifferences } from '../src/renderer/src/FeaturePanels'
 
@@ -56,5 +57,34 @@ describe('unit variance table', () => {
     const a = [[20, 3], [40, 3], [1000, 0], [20000, 0]]
     const b = [[20, 0], [40, 0], [1000, 0], [20000, 0]]
     expect(bandDifferences(a, b)[0]).toEqual({ name: 'Sub-bass', diff: 3 })
+  })
+})
+
+describe('dongle push verification', () => {
+  it('is skipped when the dongle disconnects itself after saving, or there is nothing to read back', () => {
+    expect(canVerifyPush('fiio', { disconnectOnSave: true }, 3)).toBe(false)
+    expect(canVerifyPush('fiio', { disconnectOnSave: false }, 3)).toBe(true)
+    expect(canVerifyPush('fiio', { disconnectOnSave: false }, 0)).toBe(false)
+    expect(canVerifyPush('walkplay', { disconnectOnSave: false }, 0)).toBe(true)
+    expect(canVerifyPush('ktmicro', { disconnectOnSave: true }, 3)).toBe(true)
+    expect(canVerifyPush('fosi', {}, 3)).toBe(false)
+  })
+})
+
+describe('balance label', () => {
+  it('reads Center before anything was set, not R+0', () => {
+    expect(balanceLabel(null)).toBe('Center')
+    expect(balanceLabel(0)).toBe('Center')
+    expect(balanceLabel(3)).toBe('L+3')
+    expect(balanceLabel(-3)).toBe('R+3')
+  })
+})
+
+describe('view settings from a state, workspace or session file', () => {
+  it('keeps only usable values, so a bad file cannot crash the app', () => {
+    expect(cleanView({ smoothing: 'x', normFreq: null, normDb: 3, xDomain: ['a', 1], yDomain: [-10, 10], targetAdj: { bass: 'x', tilt: 0.2 }, selectedTarget: 5 }))
+      .toEqual({ normDb: 3, yDomain: [-10, 10], targetAdj: { tilt: 0.2, earGain: 0, bass: 0, treble: 0 } })
+    expect(cleanView(null)).toEqual({})
+    expect(cleanView({ xDomain: [500, 100] })).toEqual({})
   })
 })

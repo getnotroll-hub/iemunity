@@ -6,6 +6,7 @@ export function useUpdater(setStatus) {
   const [updateInfo, setUpdateInfo] = useState(null)
   const [updateProgress, setUpdateProgress] = useState(null)
   const [checking, setChecking] = useState(false)
+  const [downloaded, setDownloaded] = useState(false)
   const [appInfo, setAppInfo] = useState(null)
 
   useEffect(() => {
@@ -35,7 +36,7 @@ export function useUpdater(setStatus) {
     if (!window.api?.updateDownload) return
     setStatus('Downloading update…')
     const r = await window.api.updateDownload()
-    if (r.ok) setStatus('Update downloaded — restart to install')
+    if (r.ok) { setDownloaded(true); setStatus('Update downloaded — restart to install') }
     else setStatus(`Download failed: ${r.reason}`)
     setUpdateProgress(null)
   }, [setStatus])
@@ -43,5 +44,5 @@ export function useUpdater(setStatus) {
   const installUpdate = useCallback(() => { window.api?.updateInstall?.() }, [])
   const openReleases = useCallback(() => { window.api?.openReleases?.() }, [])
 
-  return { updateInfo, updateProgress, checking, appInfo, checkUpdate, downloadUpdate, installUpdate, openReleases }
+  return { updateInfo, updateProgress, checking, downloaded, appInfo, checkUpdate, downloadUpdate, installUpdate, openReleases }
 }
