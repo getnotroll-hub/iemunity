@@ -238,6 +238,20 @@ await ev(`window.__btn('OK').click()`)
 await sleep(900)
 ok('a broken share link does not crash the app', !/Something went wrong/.test(await ev(`window.__txt()`)))
 
+// ── I4. dongle push on a device that disconnects after saving (fake HID device, nothing real is touched) ──
+await reload()
+await ev(`window.confirm = () => true; window.__sent = []; navigator.hid.requestDevice = async () => [{ vendorId: 0x2972, productId: 1, productName: 'FIIO TEST', open: async () => {}, close: async () => {}, sendReport: async (id, d) => { window.__sent.push([...d]) }, addEventListener () {}, removeEventListener () {} }]; 1`)
+await tab('eq')
+await ev(`window.__btn('+ Add filter').click()`)
+await sleep(400)
+await tab('device')
+await ev(`window.__btn('Connect USB (HID)').click()`)
+await sleep(500)
+await ev(`window.__btn('Push to device').click()`)
+await sleep(9000)
+const pushMsg = await ev(`[...document.querySelectorAll('#panel-device p.status')].map((p) => p.textContent).join(' | ')`)
+ok('push to a self-disconnecting dongle is not reported as a failure', /^Pushed \d+ filters/.test(pushMsg) && !/could not be read back to verify it — check|NOT verified|failed/.test(pushMsg), pushMsg)
+
 // ── J. final: no new errors ──
 ok('no NEW CSP violations after interaction', cspErrs().length === cspBaseline0 + 1, JSON.stringify(cspErrs().map((e) => e.params.entry?.text || '')).slice(0, 300))
 ok('no uncaught exceptions after interaction', excs().length === 0, JSON.stringify(excs().map((e) => e.params.exceptionDetails.text + ' ' + (e.params.exceptionDetails.exception?.description || '')).slice(0, 3)).slice(0, 600))

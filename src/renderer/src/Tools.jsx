@@ -59,7 +59,8 @@ export function ApoExport({ filters, preamp }) {
     const taps = buildFirTaps(filters, preamp, { taps: 4096 })
     const wav = encodeWavFloat32(taps, FIR_RATE)
     const name = 'iemunity-fir.wav'
-    const ok = await window.api.saveBinary(name, wav)
+    let ok = false
+    try { ok = await window.api.saveBinary(name, wav) } catch (e) { setFirMsg(`Could not save the file: ${e.message}`); return }
     if (ok) setFirMsg(`Saved ${name}. Put it in the Equalizer APO config folder, then add the line “${firConfigLine(name)}” to config.txt (instead of, or in addition to, the Include line). Linear-phase, ${taps.length} taps, 48 kHz.`)
   }
   const exportApo = async () => {
@@ -67,7 +68,8 @@ export function ApoExport({ filters, preamp }) {
     const active = filters.filter((f) => f.enabled !== false)
     if (!active.length) { alert('No active EQ filters to export'); return }
     const txt = eqToEqualizerApo(filters, preamp)
-    const ok = await window.api.saveText('config.txt', txt)
+    let ok = false
+    try { ok = await window.api.saveText('config.txt', txt) } catch (e) { alert(`Could not save the file: ${e.message}`); return }
     if (ok) alert(
       `config.txt exported — ${active.length} filters\n\n` +
       `HOW TO USE:\n` +
@@ -167,7 +169,8 @@ export function ExportProfiles({ filters, preamp, curveName }) {
 
   const saveAll = async () => {
     if (!window.api?.saveFiles) return
-    const r = await window.api.saveFiles(`${base} EQ`, profiles.map((p) => ({ name: p.file, text: p.text })))
+    let r
+    try { r = await window.api.saveFiles(`${base} EQ`, profiles.map((p) => ({ name: p.file, text: p.text }))) } catch (e) { setMsg(`Could not save the files: ${e.message}`); return }
     setMsg(r ? `Saved ${r.count} profiles to ${r.dir}` : '')
   }
   const saveOne = async (p) => {

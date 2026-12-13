@@ -13,6 +13,16 @@ export const HANDLER_CAPS = {
   'fiio-serial': { label: 'FiiO DSP (serial)', push: false, pull: false }
 }
 
+// Bolehkah Push disahkan dengan membaca semula? Tidak jika peranti memutuskan sambungan selepas simpan (FiiO tertentu),
+// atau tiada apa untuk dibaca (FiiO dengan 0 filter tidak membalas).
+export function canVerifyPush(handler, modelConfig, count) {
+  if (!(HANDLER_CAPS[handler] || {}).pull) return false
+  if (handler === 'fiio') return !modelConfig?.disconnectOnSave && count > 0
+  return true
+}
+
+export const balanceLabel = (v) => (!v ? 'Center' : v > 0 ? `L+${v}` : `R+${-v}`)
+
 // Laporan pengesahan perkakasan sebenar. KOSONG sengaja: kod ini porting protokol sumber terbuka dan penulis tak boleh
 // mengaku peranti "disahkan" tanpa ujian pada perkakasan. Tambah entri bila ada laporan pengguna yang boleh dipercayai:
 //   { handler: 'fiio', model: 'JadeAudio JA11', by: 'nama/GitHub', date: '2026-01-01', note: 'push + pull OK' }

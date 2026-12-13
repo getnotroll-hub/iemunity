@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { warn } from '../log'
 import { safeSetItem, uid } from '../storage'
-import { cleanCurves } from '../data'
+import { cleanCurves, cleanView } from '../data'
 import { sanitizeFilters } from '../eqImport'
 
 // Auto-simpan sesi graf (lengkung + EQ + tetapan paparan) — dipulihkan semasa dimulakan, disimpan (debounce) bila berubah.
@@ -48,10 +48,11 @@ export function useSession(s, set, setStatus) {
           const eqForValid = saved.eqFor && valid.some((c) => c.name === saved.eqFor)
           set.setEqForCurve(eqForValid ? saved.eqFor : '')
           if (!eqForValid && saved.eqFor) { set.setEqFilters([]); set.setEqPreamp(0) }
-          set.setSelectedTarget(saved.target || '')
-          set.setSmoothing(saved.smoothing ?? 0.15)
-          set.setNormFreq(saved.normFreq || 1000)
-          set.setNormDb(saved.normDb || 0)
+          const view = cleanView({ ...saved, selectedTarget: saved.target })
+          set.setSelectedTarget(view.selectedTarget || '')
+          set.setSmoothing(view.smoothing ?? 0.15)
+          set.setNormFreq(view.normFreq || 1000)
+          set.setNormDb(view.normDb || 0)
         }
       }
     } catch (e) {

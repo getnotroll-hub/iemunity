@@ -537,6 +537,8 @@ export const PATTERN_ROWS = [
   ['^EQ applied to "(.+)"$', 'EQ digunakan pada "$1"', 'EQ diterapkan ke "$1"', 'EQ 已应用于“$1”'],
   ['^Share link copied \\((.+) KB\\) — friends can import it via Library → Import share$', 'Pautan kongsi disalin ($1 KB) — rakan boleh mengimportnya melalui Pustaka → Import kongsi', 'Tautan berbagi disalin ($1 KB) — teman bisa mengimpornya lewat Pustaka → Impor berbagi', '分享链接已复制（$1 KB）——朋友可通过 资料库 → 导入分享 导入'],
   ['^Backup saved \\((\\d+) items: .+\\)$', 'Sandaran disimpan ($1 item)', 'Cadangan disimpan ($1 item)', '备份已保存（$1 项）'],
+  ['^Pushed (\\d+) filters to (.+?) — not read back to verify — previous dongle EQ backed up$', '$1 penapis ditolak ke $2 — tidak disahkan dengan baca semula — EQ dongle sebelumnya disandarkan', '$1 filter dikirim ke $2 — tidak diverifikasi dengan baca ulang — EQ dongle sebelumnya dicadangkan', '已向 $2 推送 $1 个滤波器——未回读验证——此前的 EQ 已备份'],
+  ['^Pushed (\\d+) filters to (.+?) — not read back to verify$', '$1 penapis ditolak ke $2 — tidak disahkan dengan baca semula', '$1 filter dikirim ke $2 — tidak diverifikasi dengan baca ulang', '已向 $2 推送 $1 个滤波器——未回读验证'],
   ['^EQ card failed: (.+)$', 'Kad EQ gagal: $1', 'Kartu EQ gagal: $1', 'EQ 卡片失败：$1'],
   ['^Report failed: (.+)$', 'Laporan gagal: $1', 'Laporan gagal: $1', '报告失败：$1'],
   ['^PNG export failed: (.+)$', 'Eksport PNG gagal: $1', 'Ekspor PNG gagal: $1', 'PNG 导出失败：$1'],

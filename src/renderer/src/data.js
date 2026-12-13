@@ -16,6 +16,23 @@ export function cleanCurves(list) {
   return out
 }
 
+// Tetapan paparan daripada fail state / workspace / sesi: hanya nilai yang boleh digunakan (yang lain diabaikan)
+export function cleanView(v) {
+  const out = {}
+  if (!v || typeof v !== 'object') return out
+  for (const k of ['smoothing', 'normFreq', 'normDb']) if (Number.isFinite(v[k])) out[k] = v[k]
+  for (const k of ['xDomain', 'yDomain']) {
+    const d = v[k]
+    if (Array.isArray(d) && d.length === 2 && Number.isFinite(d[0]) && Number.isFinite(d[1]) && d[0] < d[1]) out[k] = [d[0], d[1]]
+  }
+  if (v.targetAdj && typeof v.targetAdj === 'object') {
+    out.targetAdj = {}
+    for (const k of ['tilt', 'earGain', 'bass', 'treble']) out.targetAdj[k] = Number.isFinite(v.targetAdj[k]) ? v.targetAdj[k] : 0
+  }
+  if (typeof v.selectedTarget === 'string') out.selectedTarget = v.selectedTarget
+  return out
+}
+
 // ── CSV/TXT parser ──
 // Menyokong: koma/semikolon/tab/ruang putih sebagai pemisah (eksport REW & ARTA ialah teks berpisah ruang/tab),
 // baris komen (* # // !), perpuluhan koma (3,2) bila pemisah bukan koma, header nama lajur, dan lajur fasa/THD

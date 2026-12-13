@@ -4,7 +4,7 @@ import { warn } from './log'
 import Card from './components/Card'
 import { compareEq } from './eqCompare'
 import { calcPreamp } from './dsp'
-import { HANDLER_CAPS } from './deviceStatus'
+import { HANDLER_CAPS, canVerifyPush, balanceLabel } from './deviceStatus'
 import { makeBackup } from './deviceBackup'
 import {
   FIIO, fiioParseGain, NUM_TO_TYPE, WP, WP_NUM_TYPE, KTM, MD,
@@ -206,7 +206,7 @@ function WalkplayExtras({ device, onLog }) {
           <div className="extras-row">
             <span className="extras-label">L/R Balance</span>
             <input type="range" min="-20" max="20" step="1" value={balance ?? 0} onChange={(e) => setBalance(+e.target.value)} />
-            <span className="hint">{balance === 0 ? 'Center' : balance > 0 ? `L+${balance}` : `R+${-balance}`}</span>
+            <span className="hint">{balanceLabel(balance)}</span>
             <button onClick={async () => {
               const v = balance ?? 0
               if (v > 0) {
@@ -595,14 +595,15 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       }
       // Tulis, kemudian BACA SEMULA dan sahkan (sehingga 3 percubaan). Satu tulisan boleh hilang senyap — dulu push dilapor
       // berjaya walaupun satu slot tak berubah. Peranti yang tak boleh dibaca semula tidak dapat disahkan.
+      const canVerify = canRead && canVerifyPush(d.handler, d.modelConfig, want.length)
       let ok = false
-      let verified = canRead ? false : null
+      let verified = canVerify ? false : null
       let badSlots = []
       for (let attempt = 1; attempt <= 3; attempt++) {
         pushFailedRef.current = false
         await fn()
         ok = !pushFailedRef.current
-        if (!ok || !canRead) break
+        if (!ok || !canVerify) break
         setStatus(attempt === 1 ? 'Verifying — reading the dongle back…' : `Verifying again (attempt ${attempt})…`)
         const after = await pullForBackup()
         badSlots = after ? verifyReadback(want, after) : [-1]
@@ -615,9 +616,13 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
         setStatus(badSlots[0] === -1
           ? 'Pushed, but the dongle could not be read back to verify it — check with Pull'
           : `Push NOT verified — slot ${badSlots.map((i) => i + 1).join(', ')} still differs after 3 attempts. Pull to see what the dongle holds, or try again`)
-      } else if (ok && canRead) {
+      } else if (ok && canVerify) {
         // mesej baharu (bukan tambah pada status lama: bacaan semula menulis ganti "Pushed …" dengan "Pulled …")
         setStatus(`Pushed ${want.length} filters to ${d.model}${verified ? ' — verified by reading it back' : ''}${backedUp ? ' — previous dongle EQ backed up' : ''}`)
+      }
+      else if (ok && canRead) {
+        // ditulis selepas disconnect() (yang menetapkan status "Disconnected")
+        setStatus(`Pushed ${want.length} filters to ${d.model} — not read back to verify${backedUp ? ' — previous dongle EQ backed up' : ''}`)
       }
       if (opts.automatic && onNotify) onNotify(ok ? `Dongle updated: ${want.length} filters pushed to ${d.model}${backedUp ? ' (previous EQ backed up)' : ''}` : 'Pushing the profile to the dongle failed — see the Device tab')
       if (ok && onPushed) {
