@@ -1,0 +1,34 @@
+name: Dongle report
+description: Tell us whether Push / Pull works with your DSP dongle
+title: "[Dongle] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Only one dongle has been verified on real hardware so far, so every report helps — working or not.
+        In IEMunity: **Device** tab → connect your dongle → **Copy dongle report**.
+  - type: textarea
+    id: report
+    attributes:
+      label: Dongle report
+      description: Paste what "Copy dongle report" put on your clipboard.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did the EQ work?
+      options:
+        - Yes - Push sounded right and Pull showed the same filters
+        - Partly - something was off
+        - No
+        - I did not try Push
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else?
+      description: What you heard, what you expected, firmware version if you know it.
