@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, session, shell, Tray, Menu, globalShortcut, nativeImage } from 'electron'
 import { join, dirname, basename } from 'path'
 import fs from 'fs'
-import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels, isMeasurementCacheFile, mayUseCrinacle } from './parsers'
+import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels, isMeasurementCacheFile, mayUseCrinacle, fixAutoeqRig, findAutoeqEntry } from './parsers'
 import { lookup as dnsLookup } from 'dns/promises'
 import https from 'node:https'
 import { isPrivateAddress, allowPermission, readLimited } from './net'
@@ -143,7 +143,7 @@ const AUTOEQ_RAW = (src, form, file) =>
 
 function getAutoeqIndex() {
   // cache online (dari db-refresh) dulu, fallback ke bundled index
-  const load = (list) => list.filter((m) => m && m.name && m.file && !/[?]{1}/.test(m.file))
+  const load = (list) => list.filter((m) => m && m.name && m.file && !/[?]{1}/.test(m.file)).map(fixAutoeqRig)
   const cached = readJsonCache('autoeq_index')
   if (Array.isArray(cached) && cached.length) return load(cached)
   try {
@@ -643,7 +643,7 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
   const crinModel = !source && books[rig] ? bookToModels(books[rig], rig).find((x) => x.name === name) : null
 
   // community AutoEq source? (source disambiguates duplicate name+rig entries)
-  const aq = crinModel ? null : getAutoeqIndex().find((x) => x.name === name && x.rig === rig && (source ? x.source === source : true))
+  const aq = crinModel ? null : findAutoeqEntry(getAutoeqIndex(), name, rig, source)
   if (aq) {
     const cacheKey = `autoeq_${aq.source}_${aq.form}_${aq.file}`.replace(/[^a-zA-Z0-9_-]/g, '_')
     const cacheFile = join(CACHE_DIR, cacheKey + '.json')

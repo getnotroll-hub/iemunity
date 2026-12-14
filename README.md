@@ -120,7 +120,7 @@ Full notes for every version are on the [Releases](https://github.com/getnotroll
 - Multi-curve overlay (up to 10) with log-frequency axis, zoom/pan, crosshair inspector that stays accurate at any window size
 - Frequency band labels (Sub-Bass → Air), A−B diff curves, unit variance bands, 1/12–1/3 octave smoothing
 - **Fit score** against a target (RMS match, 40 Hz–10 kHz) and a **per-band deviation heatmap** showing where a curve is too hot or too cold
-- **Harman predicted preference rating (PPR)** — over-ear rigs (Olive, Welti & McMullin 2013) and in-ear measurements from a 711 rig against *Harman in-ear 2019*; shown in the score panel, in *Rank vs target* and, for IEMs, on the EQ card
+- **Harman predicted preference rating (PPR)** — over-ear rigs (Olive, Welti & McMullin 2013) and in-ear measurements from a 711 rig against *Harman in-ear 2019* or *2017-2*; shown in the score panel, in *Rank vs target* and, for IEMs, on the EQ card
 - **Interactive target editor** — drag 16 control points on the graph, save as a custom target
 - **Rank the database by target** and **Find Similar IEMs** (sampled scan with Stop and sample-size options)
 - Rig-mismatch warning when 5128 and 711 curves are mixed
@@ -264,7 +264,7 @@ This tool fetches measurement data on-demand from publicly available sources. Al
 
 Honest notes on what is and is not covered:
 
-- **The preference rating is narrow.** The IEM number appears only for 711-rig measurements with *Harman in-ear 2019* selected (not 5128, not imported curves), and ignores *Target adj*. It predicts what listeners on average prefer, not what you will. Otherwise use the RMS *fit score*.
+- **The preference rating is narrow.** The IEM number appears only for 711-rig measurements with *Harman in-ear 2019* or *2017-2* selected (not 5128, not imported curves), and ignores *Target adj*. It predicts what listeners on average prefer, not what you will. Otherwise use the RMS *fit score*.
 - **The 5128 ↔ 711 compensation is a rough estimate** (about ±4 dB at most), not calibration data. Verify by ear.
 - **Hardware coverage depends on the protocol tables.** Device support is ported from open-source protocols; behaviour on real hardware was not re-verified for every device in recent releases.
 - **Equalizer APO integration is Windows-only** and relies on APO resolving `Include: iemunity.txt` relative to its config folder. Writing to Program Files may need permission; the app tells you if Windows denies it.

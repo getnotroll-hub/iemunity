@@ -28,13 +28,16 @@ describe('when an IEM score is shown', () => {
   it('is a rounded number for a 711 curve against Harman in-ear 2019', () => {
     expect(inEarPpr(curve, '711', NAME, target)).toBe(81)
   })
+  it('is also shown against Harman in-ear 2017-2', () => {
+    expect(inEarPpr(curve, '711', 'Harman in-ear 2017-2', target)).toBe(81)
+  })
   it('is hidden for other rigs and for unknown rigs', () => {
     for (const rig of ['5128', 'Bruel & Kjaer 4620', 'GRAS 43AG-7', 'custom', 'sim', '', undefined]) {
       expect(inEarPpr(curve, rig, NAME, target)).toBeNull()
     }
   })
   it('is hidden for other targets, including a custom target with the same name', () => {
-    for (const name of ['Harman in-ear 2019 without bass', 'AutoEq in-ear', `custom:${NAME}`, '']) {
+    for (const name of ['Harman in-ear 2019 without bass', 'AutoEq in-ear', 'oratory1990 in-ear', `custom:${NAME}`, '']) {
       expect(inEarPpr(curve, '711', name, target)).toBeNull()
     }
   })

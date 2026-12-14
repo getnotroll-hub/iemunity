@@ -45,6 +45,13 @@ export function parseRewCsv(text) {
 // dengan ukuran crinacle bernama sama — itu ukuran yang berlainan.
 export const mayUseCrinacle = (source) => !source || source === 'crinacle'
 
+// AutoEq melabel SEMUA ukuran oratory1990 sebagai HMS II.3 (kelas over-ear), tetapi IEMnya sepadan dengan ukuran 711
+export const fixAutoeqRig = (m) => (m.source === 'oratory1990' && m.form === 'in-ear' ? { ...m, rig: '711' } : m)
+// padanan tepat dahulu; entri tersimpan dengan label rig lama masih ditemui melalui source
+export const findAutoeqEntry = (list, name, rig, source) =>
+  list.find((x) => x.name === name && x.rig === rig && (!source || x.source === source)) ||
+  (source ? list.find((x) => x.name === name && x.source === source) : undefined)
+
 const isPhone = (p) => typeof p === 'string' || !!(p && typeof p.name === 'string')
 
 // Fail yang dibuang oleh "Clear measurement cache": bukan buku telefon, bukan indeks AutoEq yang di-refresh

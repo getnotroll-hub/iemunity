@@ -4,7 +4,7 @@ import { parseEqText, autoEQ, filterChainDb } from '../src/renderer/src/dsp'
 import { parseAnyEq } from '../src/renderer/src/eqImport'
 import { buildCsv } from '../src/renderer/src/shareExport'
 import { serializeSession } from '../src/renderer/src/hooks/useSession'
-import { mayUseCrinacle } from '../src/main/parsers'
+import { mayUseCrinacle, fixAutoeqRig, findAutoeqEntry } from '../src/main/parsers'
 
 describe('audit: measurement import', () => {
   it('does not import the phase column of a REW export as a curve', () => {
@@ -98,5 +98,21 @@ describe('audit: measurement sources', () => {
     expect(mayUseCrinacle(undefined)).toBe(true)
     expect(mayUseCrinacle('crinacle')).toBe(true)
     expect(mayUseCrinacle('aftersound')).toBe(false)
+  })
+})
+
+describe('oratory1990 in-ear measurements', () => {
+  const iem = { name: 'X', source: 'oratory1990', form: 'in-ear', rig: 'HMS II.3' }
+  const overEar = { name: 'Y', source: 'oratory1990', form: 'over-ear', rig: 'HMS II.3' }
+  it('are 711-class, while its over-ear ones stay as they are', () => {
+    expect(fixAutoeqRig(iem).rig).toBe('711')
+    expect(fixAutoeqRig(overEar)).toBe(overEar)
+    expect(fixAutoeqRig({ ...iem, source: 'Innerfidelity' }).rig).toBe('HMS II.3')
+  })
+  it('can still be loaded by entries saved with the old rig label', () => {
+    const list = [fixAutoeqRig(iem), overEar]
+    expect(findAutoeqEntry(list, 'X', 'HMS II.3', 'oratory1990')).toBe(list[0])
+    expect(findAutoeqEntry(list, 'X', '711', 'oratory1990')).toBe(list[0])
+    expect(findAutoeqEntry(list, 'X', '5128', undefined)).toBeUndefined()
   })
 })

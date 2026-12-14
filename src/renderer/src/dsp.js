@@ -166,10 +166,11 @@ export function harmanPprInEar(points, targetPoints) {
   return { score: 100.0795 - 8.5 * sd - 6.796 * Math.abs(slope) - 3.475 * me, sd, slope, me }
 }
 
-// Bila skor IEM sah dipaparkan: ukuran rig 711 yang diketahui, sasaran "Harman in-ear 2019" asal (tanpa Target adj).
-export const PPR_IN_EAR_TARGET = 'Harman in-ear 2019'
+// Bila skor IEM sah dipaparkan: ukuran rig 711 yang diketahui, sasaran Harman in-ear asal (tanpa Target adj).
+// Model ini mengukur jarak daripada sasaran Harman, jadi sasaran lain (oratory1990, diffuse field …) tidak sah.
+export const PPR_IN_EAR_TARGETS = ['Harman in-ear 2019', 'Harman in-ear 2017-2']
 export function inEarPpr(points, rig, targetName, targetPoints) {
-  if (targetName !== PPR_IN_EAR_TARGET) return null
+  if (!PPR_IN_EAR_TARGETS.includes(targetName)) return null
   if (!rig || rig === 'custom' || rig === 'sim' || rigClassOfRig(rig) !== '711') return null
   const r = harmanPprInEar(points, targetPoints)
   return r ? Math.max(0, Math.min(100, Math.round(r.score))) : null
