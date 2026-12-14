@@ -1,5 +1,5 @@
 import React from 'react'
-import { harmanPprOverEar, rigClassOfRig } from './dsp'
+import { harmanPprOverEar, inEarPpr, rigClassOfRig } from './dsp'
 
 // RMS deviation dari target + score 0-100 (macam squig.link style)
 export function calcPreferenceScore(points, targetPoints) {
@@ -64,17 +64,23 @@ export function ScorePanel({ curves, targets, selectedTarget }) {
         const r = calcPreferenceScore(c.points, target.points)
         if (!r) return null
         const tone = r.score >= 85 ? 'good' : r.score >= 70 ? 'mid' : 'low'
-        // model PPR hanya sah untuk over-ear — IEM tak diberi angka itu (pemalar model in-ear tak dilaksanakan)
-        const ppr = rigClassOfRig(c.rig) === 'over-ear' ? harmanPprOverEar(c.points, target.points) : null
+        // PPR: over-ear ikut model 2013; IEM hanya bila inEarPpr membenarkan (rig 711 + Harman in-ear 2019)
+        const over = rigClassOfRig(c.rig) === 'over-ear' ? harmanPprOverEar(c.points, target.points) : null
+        const inEar = inEarPpr(c.points, c.rig, selectedTarget, target.points)
         return (
           <div className="score-row" key={c.id || c.name}>
             <span className="swatch" style={{ background: c.color }} />
             <span className="cname" title={c.name}>{c.name}</span>
             <span className={`score ${tone}`} aria-label={`Score ${r.score} out of 100`}>{r.score}</span>
             <span className="rms" title={`RMS deviation, worst ±${r.worst.d.toFixed(1)}dB @ ${Math.round(r.worst.f)}Hz`}>±{r.rms} dB</span>
-            {ppr && (
-              <span className="ppr" title={`Harman predicted preference rating (Olive 2013, over-ear model). SD ${ppr.sd.toFixed(2)} dB, slope ${ppr.slope.toFixed(2)} dB/oct. Meaningful against a Harman over-ear target only.`}>
-                PPR {Math.round(ppr.score)}
+            {over && (
+              <span className="ppr" title={`Harman predicted preference rating (Olive 2013, over-ear model). SD ${over.sd.toFixed(2)} dB, slope ${over.slope.toFixed(2)}. Meaningful against a Harman over-ear target only.`}>
+                PPR {Math.round(over.score)}
+              </span>
+            )}
+            {inEar !== null && (
+              <span className="ppr" title="Harman predicted preference rating (in-ear model). A prediction of average listener preference from the measurement, not of yours. Ignores Target adj.">
+                PPR {inEar}
               </span>
             )}
           </div>

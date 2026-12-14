@@ -763,7 +763,8 @@ export default function App() {
     const curve = viewCurves.find((c) => c.name === (maskNames?.[eqCurve?.name] || eqCurve?.name))
     const model = cardModel({
       curveName: curve?.name, filters: eqFilters, preamp: eqPreamp, targetName: target ? selectedTarget.replace(/^custom:/, '') : '',
-      side: curve ? sideOf(curve) : undefined, curvePoints: curve?.points, targetPoints: target?.points ? adjustPoints(target.points, targetAdj) : null
+      side: curve ? sideOf(curve) : undefined, curvePoints: curve?.points, targetPoints: target?.points ? adjustPoints(target.points, targetAdj) : null,
+      rig: curve?.rig, targetKey: selectedTarget, baseTargetPoints: target?.points
     })
     if (!svg || !curve || !model) { setStatus('Add a curve and at least one EQ filter before making an EQ card'); return }
     try {
@@ -1005,7 +1006,7 @@ export default function App() {
   }
   const toolsCtx = {
     t, eqFilters, eqPreamp, onFiltersChange, compareSources, currentEq, eqCurve, curves, models, addModel,
-    rankTarget, selectedTarget, collection: lib.collection, favorites: lib.favorites, blind, setBlind, setActiveTab, setMaskNames,
+    rankTarget, baseTargetPoints: target?.points, selectedTarget, collection: lib.collection, favorites: lib.favorites, blind, setBlind, setActiveTab, setMaskNames,
     onCrossoverResult, saveSim, savedSims: lib.savedSims, loadSim, deleteSim: lib.deleteSim,
     hearingProfile: lib.hearingProfile,
     onHearingSave: (p) => { lib.setHearingProfile(p); setStatus('Hearing profile saved') }

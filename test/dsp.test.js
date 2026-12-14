@@ -153,8 +153,8 @@ describe('Harman over-ear preference model (Olive 2013)', () => {
   it('penalises tilt through the slope term and SD', () => {
     const tilt = grid.map((f) => [f, 2 * Math.log2(f / 1000)]) // +2 dB/oct
     const r = harmanPprOverEar(tilt, flat)
-    expect(Math.abs(r.slope)).toBeCloseTo(2, 1)
-    expect(r.score).toBeLessThan(114.49 - 15.52 * 1.9)
+    expect(Math.abs(r.slope)).toBeCloseTo(2 / Math.LN2, 1) // cerun terhadap ln f, seperti AutoEq
+    expect(r.score).toBeLessThan(114.49 - 15.52 * 2.8)
   })
   it('returns null for degenerate input', () => {
     expect(harmanPprOverEar([], flat)).toBeNull()
