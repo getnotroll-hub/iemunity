@@ -46,3 +46,20 @@ describe('EQ card model', () => {
     expect(cardFileName('  ///  ')).toBe('iemunity-eq.png')
   })
 })
+
+describe('EQ card IEM preference rating', () => {
+  const card = { ...base, rig: '711', targetKey: 'Harman in-ear 2019', baseTargetPoints: flat }
+  it('gives the rating before and after the EQ for a 711 curve', () => {
+    const m = cardModel({ ...card, filters: [{ type: 'PK', freq: 60, gain: -6, q: 0.5, enabled: true }] })
+    expect(m.ppr.after).toBeGreaterThan(m.ppr.before)
+  })
+  it('has no rating for another rig or another target', () => {
+    expect(cardModel({ ...card, rig: '5128' }).ppr).toBeNull()
+    expect(cardModel({ ...card, targetKey: 'AutoEq in-ear' }).ppr).toBeNull()
+    expect(cardModel(base).ppr).toBeNull()
+  })
+  it('ignores Target adj: the rating uses the unadjusted target', () => {
+    const adjusted = [[20, 6], [100, 4], [1000, 0], [10000, 0], [20000, 0]]
+    expect(cardModel({ ...card, targetPoints: adjusted }).ppr).toEqual(cardModel(card).ppr)
+  })
+})

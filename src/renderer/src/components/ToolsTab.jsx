@@ -38,7 +38,7 @@ export default function ToolsTab({ c }) {
 
       <Card title={t('Rank the database by target')}>
         <p className="hint">Scores sampled models against the selected target (including the Target adj sliders) and lists the closest matches.</p>
-        <RankByTarget models={c.models} target={c.rankTarget} targetName={c.selectedTarget.replace(/^custom:/, '')} onLoad={c.addModel} collection={c.collection} favorites={c.favorites} />
+        <RankByTarget targetKey={c.selectedTarget} baseTargetPoints={c.baseTargetPoints} models={c.models} target={c.rankTarget} targetName={c.selectedTarget.replace(/^custom:/, '')} onLoad={c.addModel} collection={c.collection} favorites={c.favorites} />
       </Card>
 
       <Card title={t('Blind A/B Test')}>

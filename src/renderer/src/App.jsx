@@ -19,7 +19,7 @@ import { makeBackup, parseBackup, backupFileName } from './deviceBackup'
 import { usePersisted } from './hooks/usePersisted'
 import { parseData, cleanCurves, cleanView } from './data'
 import { sanitizeFilters } from './eqImport'
-import { filterChainDb, calcPreamp, interpolate, TARGET_CTRL_FREQS, denseFromControlPoints, eqToEqualizerApo } from './dsp'
+import { filterChainDb, sideOf, calcPreamp, interpolate, TARGET_CTRL_FREQS, denseFromControlPoints, eqToEqualizerApo } from './dsp'
 import { makeT, installDomTranslator, HTML_LANG, LANGS } from './i18n'
 import { buildReport } from './report'
 import { cardModel, cardFileName, drawEqCard } from './eqCard'
@@ -37,7 +37,6 @@ import { useShortcuts, SHORTCUTS } from './hooks/useShortcuts'
 import { useDeviceContext, useAutoProfiles } from './hooks/useAutoProfiles'
 
 // lengkung yang memaparkan saluran L atau R menunjukkan filter saluran itu; 'avg' menunjukkan purata
-const sideOf = (c) => (c.channelMode === 'L' || c.channelMode === 'R' ? c.channelMode : undefined)
 const COLORS = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#9575cd', '#4db6ac', '#e57373', '#ba68c8', '#a1887f', '#90a4ae', '#ffd54f', '#64b5f6']
 // warna pertama yang belum dipakai — `cs.length % 12` bagi warna sama bila curve tengah dibuang
 const nextColor = (cs) => COLORS.find((c) => !cs.some((x) => x.color === c)) || COLORS[cs.length % COLORS.length]
@@ -763,7 +762,8 @@ export default function App() {
     const curve = viewCurves.find((c) => c.name === (maskNames?.[eqCurve?.name] || eqCurve?.name))
     const model = cardModel({
       curveName: curve?.name, filters: eqFilters, preamp: eqPreamp, targetName: target ? selectedTarget.replace(/^custom:/, '') : '',
-      side: curve ? sideOf(curve) : undefined, curvePoints: curve?.points, targetPoints: target?.points ? adjustPoints(target.points, targetAdj) : null
+      side: curve ? sideOf(curve) : undefined, curvePoints: curve?.points, targetPoints: target?.points ? adjustPoints(target.points, targetAdj) : null,
+      rig: curve?.rig, targetKey: selectedTarget, baseTargetPoints: target?.points
     })
     if (!svg || !curve || !model) { setStatus('Add a curve and at least one EQ filter before making an EQ card'); return }
     try {
@@ -1005,7 +1005,7 @@ export default function App() {
   }
   const toolsCtx = {
     t, eqFilters, eqPreamp, onFiltersChange, compareSources, currentEq, eqCurve, curves, models, addModel,
-    rankTarget, selectedTarget, collection: lib.collection, favorites: lib.favorites, blind, setBlind, setActiveTab, setMaskNames,
+    rankTarget, baseTargetPoints: target?.points, selectedTarget, collection: lib.collection, favorites: lib.favorites, blind, setBlind, setActiveTab, setMaskNames,
     onCrossoverResult, saveSim, savedSims: lib.savedSims, loadSim, deleteSim: lib.deleteSim,
     hearingProfile: lib.hearingProfile,
     onHearingSave: (p) => { lib.setHearingProfile(p); setStatus('Hearing profile saved') }

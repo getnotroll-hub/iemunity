@@ -101,7 +101,7 @@ Full notes for every version are on the [Releases](https://github.com/getnotroll
 - Multi-curve overlay (up to 10) with log-frequency axis, zoom/pan, crosshair inspector that stays accurate at any window size
 - Frequency band labels (Sub-Bass → Air), A−B diff curves, unit variance bands, 1/12–1/3 octave smoothing
 - **Fit score** against a target (RMS match, 40 Hz–10 kHz) and a **per-band deviation heatmap** showing where a curve is too hot or too cold
-- **Harman predicted preference rating (PPR)** for over-ear rigs — Olive, Welti & McMullin (2013) over-ear model. In-ear PPR is *not* implemented (see [Limitations](#-limitations))
+- **Harman predicted preference rating (PPR)** — over-ear rigs (Olive, Welti & McMullin 2013) and in-ear measurements from a 711 rig against *Harman in-ear 2019*; shown in the score panel, in *Rank vs target* and, for IEMs, on the EQ card
 - **Interactive target editor** — drag 16 control points on the graph, save as a custom target
 - **Rank the database by target** and **Find Similar IEMs** (sampled scan with Stop and sample-size options)
 - Rig-mismatch warning when 5128 and 711 curves are mixed
@@ -234,7 +234,7 @@ This tool fetches measurement data on-demand from publicly available sources. Al
 - **squig.link partner sites** — aftersound, precog, pw, kazi, rg, bedrock
 - **Device PEQ protocols** — based on the open-source [devicePEQ plugin by Pragmatic Audio](https://eq.hangout.audio) (used at eq.hangout.audio)
 - **Equalizer APO** — [equalizerapo.sourceforge.io](https://equalizerapo.sourceforge.io/)
-- **Preference model** — Olive, Welti & McMullin (2013), AES 135th Convention, over-ear predicted preference rating
+- **Preference models** — Harman over-ear and in-ear (Olive et al.), implemented with the constants and frequency grids of [AutoEq](https://github.com/jaakkopasanen/AutoEq)
 - Graph tool inspiration — [graph.hangout.audio](https://graph.hangout.audio), [squig.link](https://squig.link), [CrinGraph by mlochbaum](https://github.com/mlochbaum/CrinGraph)
 
 **Note:** Crinacle headphone (GRAS/EARS) data requires a premium subscription and is intentionally not included.
@@ -245,7 +245,7 @@ This tool fetches measurement data on-demand from publicly available sources. Al
 
 Honest notes on what is and is not covered:
 
-- **No in-ear preference rating.** The Harman PPR shown is the over-ear model only. IEMs get the RMS *fit score*, which is a quick match indicator, not a preference rating.
+- **The preference rating is narrow.** The IEM number appears only for 711-rig measurements with *Harman in-ear 2019* selected (not 5128, not imported curves), and ignores *Target adj*. It predicts what listeners on average prefer, not what you will. Otherwise use the RMS *fit score*.
 - **The 5128 ↔ 711 compensation is a rough estimate** (about ±4 dB at most), not calibration data. Verify by ear.
 - **Hardware coverage depends on the protocol tables.** Device support is ported from open-source protocols; behaviour on real hardware was not re-verified for every device in recent releases.
 - **Equalizer APO integration is Windows-only** and relies on APO resolving `Include: iemunity.txt` relative to its config folder. Writing to Program Files may need permission; the app tells you if Windows denies it.

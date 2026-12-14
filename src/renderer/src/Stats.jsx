@@ -1,5 +1,5 @@
 import React from 'react'
-import { harmanPprOverEar, rigClassOfRig } from './dsp'
+import { applyFiltersToPoints, harmanPprOverEar, inEarPpr, rigClassOfRig, sideOf } from './dsp'
 
 // RMS deviation dari target + score 0-100 (macam squig.link style)
 export function calcPreferenceScore(points, targetPoints) {
@@ -54,27 +54,51 @@ export function ampPower({ impedance, sensitivity, targetSpl }) {
   }
 }
 
+// Skor satu lengkung sebelum dan selepas EQ-nya sendiri (null = tiada EQ aktif / PPR tak berkenaan)
+export function curveScores(c, targetName, targetPoints) {
+  const before = calcPreferenceScore(c.points, targetPoints)
+  if (!before) return null
+  const active = (c.eqFilters || []).filter((f) => f.enabled !== false)
+  const eqPoints = active.length ? applyFiltersToPoints(c.points, active, 48000, sideOf(c)) : null
+  // PPR: over-ear ikut model 2013; IEM hanya bila inEarPpr membenarkan (rig 711 + Harman in-ear 2019)
+  const over = rigClassOfRig(c.rig) === 'over-ear'
+  const rate = (pts) => {
+    if (!over) return inEarPpr(pts, c.rig, targetName, targetPoints)
+    const r = harmanPprOverEar(pts, targetPoints)
+    return r ? Math.round(r.score) : null
+  }
+  const ppr = rate(c.points)
+  return {
+    before,
+    after: eqPoints ? calcPreferenceScore(eqPoints, targetPoints) : null,
+    ppr: ppr === null ? null : { before: ppr, after: eqPoints ? rate(eqPoints) : null, over }
+  }
+}
+
 export function ScorePanel({ curves, targets, selectedTarget }) {
   const target = targets[selectedTarget]
   if (!target || !curves.length) return null
+  const rows = curves.map((c) => ({ c, s: curveScores(c, selectedTarget, target.points) })).filter((r) => r.s)
+  const hasEq = rows.some((r) => r.s.after)
   return (
     <div className="scorepanel">
       <h3 title="Fit score: 100 minus 8 per dB of RMS error between 40 Hz and 10 kHz after aligning at 500 Hz. It is a quick match indicator, not the Harman preference rating.">Fit vs {selectedTarget}</h3>
-      {curves.map((c) => {
-        const r = calcPreferenceScore(c.points, target.points)
-        if (!r) return null
+      {hasEq && <p className="hint">Without EQ → with EQ</p>}
+      {rows.map(({ c, s }) => {
+        const r = s.after || s.before
         const tone = r.score >= 85 ? 'good' : r.score >= 70 ? 'mid' : 'low'
-        // model PPR hanya sah untuk over-ear — IEM tak diberi angka itu (pemalar model in-ear tak dilaksanakan)
-        const ppr = rigClassOfRig(c.rig) === 'over-ear' ? harmanPprOverEar(c.points, target.points) : null
         return (
           <div className="score-row" key={c.id || c.name}>
             <span className="swatch" style={{ background: c.color }} />
             <span className="cname" title={c.name}>{c.name}</span>
-            <span className={`score ${tone}`} aria-label={`Score ${r.score} out of 100`}>{r.score}</span>
+            {s.after && <span className="score-before" title="Without EQ">{s.before.score} →</span>}
+            <span className={`score ${tone}`} aria-label={s.after ? `Score ${r.score} out of 100 with EQ, ${s.before.score} without` : `Score ${r.score} out of 100`}>{r.score}</span>
             <span className="rms" title={`RMS deviation, worst ±${r.worst.d.toFixed(1)}dB @ ${Math.round(r.worst.f)}Hz`}>±{r.rms} dB</span>
-            {ppr && (
-              <span className="ppr" title={`Harman predicted preference rating (Olive 2013, over-ear model). SD ${ppr.sd.toFixed(2)} dB, slope ${ppr.slope.toFixed(2)} dB/oct. Meaningful against a Harman over-ear target only.`}>
-                PPR {Math.round(ppr.score)}
+            {s.ppr && (
+              <span className="ppr" title={s.ppr.over
+                ? 'Harman predicted preference rating (Olive 2013, over-ear model). Meaningful against a Harman over-ear target only.'
+                : 'Harman predicted preference rating (in-ear model). A prediction of average listener preference from the measurement, not of yours. Ignores Target adj.'}>
+                PPR {s.ppr.after !== null ? `${s.ppr.before} → ${s.ppr.after}` : s.ppr.before}
               </span>
             )}
           </div>

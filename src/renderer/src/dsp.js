@@ -101,6 +101,9 @@ function chainDb(filters, freq, fs) {
   return db
 }
 
+// telinga yang ditunjukkan lengkung: hanya L / R tunggal, selain itu kedua-duanya
+export const sideOf = (c) => (c.channelMode === 'L' || c.channelMode === 'R' ? c.channelMode : undefined)
+
 export function applyFiltersToPoints(points, filters, fs = 48000, side) {
   return points.map(([f, v]) => [f, v + filterChainDb(filters, f, fs, side)])
 }
@@ -123,35 +126,53 @@ function interp(points, f) {
 }
 export { interp as interpolate }
 
-// ── Skor keutamaan Harman — model OVER-EAR sahaja ──
-// Olive, Welti & McMullin (2013), AES 135, persamaan 4:  PPR = 114.49 − 12.62·SD − 15.52·|cerun|
-// SD = sisihan piawai populasi ralat (target − ukuran) dan cerun = regresi OLS ralat lawan log2(f) (dB/oktaf),
-// kedua-duanya pada 50 Hz–10 kHz atas grid log 12 titik/oktaf. Kedua-duanya tak berubah dengan anjakan malar,
-// jadi frekuensi normalisasi tak mempengaruhi keputusan. Model in-ear (Olive 2017) menggunakan pemalar lain
-// dan TIDAK dilaksanakan di sini — jangan guna untuk IEM.
-export function harmanPprOverEar(points, targetPoints) {
-  if (!points || !targetPoints || points.length < 2 || targetPoints.length < 2) return null
-  const errs = []
-  const xs = []
-  const fMin = 50
-  const fMax = 10000
-  const n = Math.round(Math.log2(fMax / fMin) * 12) + 1
-  for (let i = 0; i < n; i++) {
-    const f = fMin * Math.pow(2, i / 12)
-    if (f > fMax * 1.0001) break
-    errs.push(interp(targetPoints, f) - interp(points, f))
-    xs.push(Math.log2(f))
-  }
-  const m = errs.length
-  if (m < 3) return null
+// ── Skor keutamaan Harman (PPR) — formula dan grid sama dengan AutoEq (frequency_response.py) ──
+// Over-ear: 114.49 − 12.62·SD − 15.52·|cerun| (50 Hz–10 kHz).
+// In-ear:   100.08 − 8.5·SD − 6.796·|cerun| − 3.475·ME (20 Hz–10 kHz; ME = purata ralat mutlak 40 Hz–10 kHz
+//           selepas ralat pada 500 Hz ditolak).
+// SD = sisihan piawai sampel ralat; cerun = regresi ralat lawan ln(f). Semuanya tak berubah dengan anjakan malar.
+const PPR_GRID_IN = [20, 21.2, 22.4, 23.6, 25, 26.5, 28, 30, 31.5, 33.5, 35.5, 37.5, 40, 42.5, 45, 47.5, 50, 53, 56, 60, 63, 67, 71, 75, 80, 85, 90, 95, 100, 106, 112, 118, 125, 132, 140, 150, 160, 170, 180, 190, 200, 212, 224, 236, 250, 265, 280, 300, 315, 335, 355, 375, 400, 425, 450, 475, 500, 530, 560, 600, 630, 670, 710, 750, 800, 850, 900, 950, 1000, 1060, 1120, 1180, 1250, 1320, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2120, 2240, 2360, 2500, 2650, 2800, 3000, 3150, 3350, 3550, 3750, 4000, 4250, 4500, 4750, 5000, 5300, 5600, 6000, 6300, 6700, 7100, 7500, 8000, 8500, 9000, 9500, 10000]
+const PPR_GRID_OVER = [50, ...PPR_GRID_IN.filter((f) => f >= 53)]
+
+function pprStats(points, targetPoints, grid) {
+  const errs = grid.map((f) => interp(points, f) - interp(targetPoints, f))
+  const xs = grid.map((f) => Math.log(f))
+  const m = grid.length
   const mean = errs.reduce((a, b) => a + b, 0) / m
-  const sd = Math.sqrt(errs.reduce((a, b) => a + (b - mean) * (b - mean), 0) / m)
+  const sd = Math.sqrt(errs.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (m - 1))
   const mx = xs.reduce((a, b) => a + b, 0) / m
   let cov = 0
   let vx = 0
   for (let i = 0; i < m; i++) { cov += (xs[i] - mx) * (errs[i] - mean); vx += (xs[i] - mx) * (xs[i] - mx) }
-  const slope = vx > 1e-10 ? cov / vx : 0
-  return { score: 114.49 - 12.62 * sd - 15.52 * Math.abs(slope), sd, slope }
+  return { sd, slope: cov / vx }
+}
+
+export function harmanPprOverEar(points, targetPoints) {
+  if (!points || !targetPoints || points.length < 2 || targetPoints.length < 2) return null
+  const { sd, slope } = pprStats(points, targetPoints, PPR_GRID_OVER)
+  return { score: 114.490443008238 - 12.62 * sd - 15.5163857197367 * Math.abs(slope), sd, slope }
+}
+
+// lengkung yang tak meliputi 20 Hz–10 kHz akan dipanjangkan rata oleh interp() dan memberi skor palsu
+const coversInEarRange = (p) => Array.isArray(p) && p.length >= 2 && p[0][0] <= 25 && p[p.length - 1][0] >= 10000
+
+export function harmanPprInEar(points, targetPoints) {
+  if (!coversInEarRange(points) || !coversInEarRange(targetPoints)) return null
+  const { sd, slope } = pprStats(points, targetPoints, PPR_GRID_IN)
+  const err = (f) => interp(points, f) - interp(targetPoints, f)
+  const at500 = err(500)
+  const band = PPR_GRID_IN.filter((f) => f >= 40)
+  const me = band.reduce((a, f) => a + Math.abs(err(f) - at500), 0) / band.length
+  return { score: 100.0795 - 8.5 * sd - 6.796 * Math.abs(slope) - 3.475 * me, sd, slope, me }
+}
+
+// Bila skor IEM sah dipaparkan: ukuran rig 711 yang diketahui, sasaran "Harman in-ear 2019" asal (tanpa Target adj).
+export const PPR_IN_EAR_TARGET = 'Harman in-ear 2019'
+export function inEarPpr(points, rig, targetName, targetPoints) {
+  if (targetName !== PPR_IN_EAR_TARGET) return null
+  if (!rig || rig === 'custom' || rig === 'sim' || rigClassOfRig(rig) !== '711') return null
+  const r = harmanPprInEar(points, targetPoints)
+  return r ? Math.max(0, Math.min(100, Math.round(r.score))) : null
 }
 
 // p-value dua-hala binomial (H0: p = 0.5) — ujian blind

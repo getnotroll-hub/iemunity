@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
-import { biquadCoeffs, biquadDb, binomialTwoSided, harmanPprOverEar, rigClassOfRig, rigClassOfTarget, interpolate } from './dsp'
+import { biquadCoeffs, biquadDb, binomialTwoSided, harmanPprOverEar, inEarPpr, rigClassOfRig, rigClassOfTarget, interpolate } from './dsp'
 import { calcPreferenceScore } from './Stats'
 import { warn } from './log'
 import { safeSetItem } from './storage'
@@ -119,7 +119,7 @@ export function FindSimilar({ curve, models, onLoad }) {
 const srcKey = (s) => (!s || s === 'crinacle' ? '' : s)
 export const sameEntry = (a, b) => a.name === b.name && a.rig === b.rig && srcKey(a.source) === srcKey(b.source)
 
-export function RankByTarget({ models, target, targetName, onLoad, collection = [], favorites = [] }) {
+export function RankByTarget({ models, target, targetName, targetKey, baseTargetPoints, onLoad, collection = [], favorites = [] }) {
   const [results, setResults] = useState(null)
   const [scanning, setScanning] = useState(false)
   const [progress, setProgress] = useState('')
@@ -170,8 +170,10 @@ export function RankByTarget({ models, target, targetName, onLoad, collection = 
         const pts = res.value.AVG || res.value.L || res.value.R
         const r = pts && pts.length > 1 ? calcPreferenceScore(pts, target.points) : null
         if (!r) return
-        const ppr = cls === 'over-ear' ? harmanPprOverEar(pts, target.points) : null
-        scored.push({ model: batch[j], score: r.score, rms: r.rms, ppr: ppr ? Math.round(ppr.score) : null })
+        // PPR sentiasa terhadap sasaran asal; skor padanan mengikut sasaran yang sudah dilaraskan
+        const over = cls === 'over-ear' ? harmanPprOverEar(pts, baseTargetPoints) : null
+        const ppr = over ? Math.round(over.score) : inEarPpr(pts, batch[j].rig, targetKey, baseTargetPoints)
+        scored.push({ model: batch[j], score: r.score, rms: r.rms, ppr })
       })
     }
     scored.sort((a, b) => b.score - a.score || a.rms - b.rms)
@@ -183,7 +185,7 @@ export function RankByTarget({ models, target, targetName, onLoad, collection = 
   const exportCsv = async () => {
     if (!results || !results.length || !window.api) return
     const esc = (s) => (/[",\n]/.test(String(s)) ? `"${String(s).replace(/"/g, '""')}"` : String(s))
-    const lines = ['rank,model,source,rig,fit_score,rms_db', ...results.map((r, i) => [i + 1, esc(r.model.name), esc(r.model.source || ''), esc(r.model.rig), r.score, r.rms].join(','))]
+    const lines = ['rank,model,source,rig,fit_score,rms_db,ppr', ...results.map((r, i) => [i + 1, esc(r.model.name), esc(r.model.source || ''), esc(r.model.rig), r.score, r.rms, r.ppr ?? ''].join(','))]
     const ok = await window.api.saveText(`ranking-${(targetName || 'target').replace(/[^\w-]+/g, '_')}.csv`, lines.join('\n'))
     if (ok) setProgress('Ranking exported')
   }
@@ -216,7 +218,7 @@ export function RankByTarget({ models, target, targetName, onLoad, collection = 
           {[10, 25, 50].map((n) => <option key={n} value={n}>Top {n}</option>)}
         </select>
       </div>
-      <p className="hint">Tip: use the Target adj sliders (bass / treble) in the toolbar to describe your taste, then rank. The database has no prices — add them to items in My Collection.</p>
+      <p className="hint">Tip: use the Target adj sliders (bass / treble) (toolbar → More) to describe your taste, then rank. The database has no prices — add them to items in My Collection.</p>
       {!target && <p className="hint">Pick a target in the toolbar, then rank models measured on the same rig type.</p>}
       {progress && <p className="hint" role="status">{progress}</p>}
       {results && results.length > 0 && <div className="row"><button onClick={exportCsv}>⬇ Export ranking CSV</button></div>}

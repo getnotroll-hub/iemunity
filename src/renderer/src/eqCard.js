@@ -1,6 +1,6 @@
 // Kad EQ untuk dikongsi: graf + filter + skor sebelum → selepas. cardModel tulen supaya boleh diuji.
 import { calcPreferenceScore } from './Stats'
-import { applyFiltersToPoints, channelOf } from './dsp'
+import { applyFiltersToPoints, channelOf, inEarPpr } from './dsp'
 import { svgToImage } from './report'
 
 const NO_GAIN = ['LP', 'HP', 'NO']
@@ -11,13 +11,20 @@ export function cardFileName(curveName) {
   return slug ? `iemunity-eq-${slug}.png` : 'iemunity-eq.png'
 }
 
-export function cardModel({ curveName, filters = [], preamp = 0, targetName = '', curvePoints, targetPoints, side }) {
+export function cardModel({ curveName, filters = [], preamp = 0, targetName = '', curvePoints, targetPoints, side, rig, targetKey, baseTargetPoints }) {
   const active = filters.filter((f) => f.enabled !== false)
   if (!active.length) return null
   let fit = null
+  let ppr = null
+  const eqPoints = curvePoints ? applyFiltersToPoints(curvePoints, active, 48000, side) : null
+  if (curvePoints) {
+    const before = inEarPpr(curvePoints, rig, targetKey, baseTargetPoints)
+    const after = inEarPpr(eqPoints, rig, targetKey, baseTargetPoints)
+    if (before !== null && after !== null) ppr = { before, after }
+  }
   if (curvePoints && targetPoints) {
     const before = calcPreferenceScore(curvePoints, targetPoints)
-    const after = calcPreferenceScore(applyFiltersToPoints(curvePoints, active, 48000, side), targetPoints)
+    const after = calcPreferenceScore(eqPoints, targetPoints)
     if (before && after) fit = { before: before.score, after: after.score }
   }
   return {
@@ -30,7 +37,8 @@ export function cardModel({ curveName, filters = [], preamp = 0, targetName = ''
       q: (+f.q).toFixed(2)
     })),
     preamp: `${sign(preamp)} dB`,
-    fit
+    fit,
+    ppr
   }
 }
 
@@ -75,13 +83,14 @@ export async function drawEqCard(model, svg, theme) {
 
   ctx.fillStyle = C.bg
   ctx.fillRect(0, 0, W, H)
+  const scoreW = model.ppr ? 440 : 320 // ruang untuk skor di kanan atas
   ctx.font = font(56, 700)
-  put(fitText(model.title, model.fit ? gw - 320 : gw), pad, 90, C.text, font(56, 700))
+  put(fitText(model.title, model.fit ? gw - scoreW : gw), pad, 90, C.text, font(56, 700))
   ctx.font = font(30)
-  put(fitText(model.subtitle, model.fit ? gw - 320 : gw), pad, 140, C.sub, font(30))
+  put(fitText(model.subtitle, model.fit ? gw - scoreW : gw), pad, 140, C.sub, font(30))
   if (model.fit) {
     put(`${model.fit.before} → ${model.fit.after}`, W - pad, 94, C.ok, font(60, 700), 'right')
-    put('fit score', W - pad, 140, C.sub, font(28), 'right')
+    put(model.ppr ? `fit score  ·  PPR ${model.ppr.before} → ${model.ppr.after}` : 'fit score', W - pad, 140, C.sub, font(28), 'right')
   }
 
   ctx.drawImage(img, pad, headerH, gw, gh)
