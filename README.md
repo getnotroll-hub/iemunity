@@ -6,6 +6,24 @@ Compare **12,000+ measurements** from the world's largest public databases, gene
 
 ![Version](https://img.shields.io/badge/version-1.7.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
+**[⬇ Download for Windows](https://github.com/getnotroll-hub/iemunity/releases/latest)** · [Quick start](#-quick-start) · [Report your dongle](https://github.com/getnotroll-hub/iemunity/issues/new?template=dongle-report.yml)
+
+---
+
+## 📸 Screenshots
+
+**Compare IEMs against a target**, with a fit score for each.
+
+![Two IEM frequency response curves against the Harman in-ear 2019 target](docs/screenshots/1-compare.png)
+
+**One-click AutoEQ.** The filters appear as draggable points on the graph.
+
+![AutoEQ filters applied to a curve so that it follows the target](docs/screenshots/2-autoeq.png)
+
+**Write the EQ to a DSP dongle**, with a table of what is supported and what has been tested on real hardware.
+
+![Device tab showing dongle connection, backup and supported devices](docs/screenshots/3-device.png)
+
 ---
 
 ## 🆕 What's new
