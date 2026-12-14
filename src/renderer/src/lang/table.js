@@ -339,6 +339,7 @@ export const ROWS = [
   ['Target', 'Sasaran', 'Target', '目标'],
   ['More', 'Lagi', 'Lainnya', '更多'],
   ['Less', 'Kurang', 'Ringkas', '收起'],
+  ['With your EQ applied', 'Dengan EQ anda', 'Dengan EQ Anda', '已应用您的 EQ'],
   ['Without EQ → with EQ', 'Tanpa EQ → dengan EQ', 'Tanpa EQ → dengan EQ', '未加 EQ → 加 EQ'],
   ['None', 'Tiada', 'Tidak ada', '无'],
   ['Smoothing', 'Pelicinan', 'Perataan', '平滑'],
