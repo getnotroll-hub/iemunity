@@ -124,7 +124,7 @@ Full notes for every version are on the [Releases](https://github.com/getnotroll
 - Import your own measurements: CSV, JSON, **REW / ARTA text exports** (whitespace/tab/semicolon, comments, phase columns ignored), or a **squig.link share link** (`…squig.link/?share=A,B`)
 
 ### ⚡ EQ System
-- **One-click AutoEQ** toward any target: Harman presets, IEMs on your graph, sound signatures, custom targets
+- **One-click AutoEQ** toward any target: bundled Harman, diffuse-field, JM-1, LMG and oratory1990 targets (from [AutoEq](https://github.com/jaakkopasanen/AutoEq), MIT), IEMs on your graph, sound signatures, custom targets
 - **Device-aware AutoEQ** — stays within the connected dongle's filter count, gain range and shelf support
 - **Hearing-aware AutoEQ** — weight EQ effort by your hearing test results
 - Filter types: PK, low/high shelf, **low-pass, high-pass, notch**
