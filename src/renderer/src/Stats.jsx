@@ -54,12 +54,18 @@ export function ampPower({ impedance, sensitivity, targetSpl }) {
   }
 }
 
+// Titik lengkung selepas EQ-nya sendiri; tanpa penapis aktif, ukuran asal dipulangkan
+export function pointsWithEq(c) {
+  const active = (c.eqFilters || []).filter((f) => f.enabled !== false)
+  return active.length ? applyFiltersToPoints(c.points, active, 48000, sideOf(c)) : c.points
+}
+
 // Skor satu lengkung sebelum dan selepas EQ-nya sendiri (null = tiada EQ aktif / PPR tak berkenaan)
 export function curveScores(c, targetName, targetPoints) {
   const before = calcPreferenceScore(c.points, targetPoints)
   if (!before) return null
-  const active = (c.eqFilters || []).filter((f) => f.enabled !== false)
-  const eqPoints = active.length ? applyFiltersToPoints(c.points, active, 48000, sideOf(c)) : null
+  const withEq = pointsWithEq(c)
+  const eqPoints = withEq === c.points ? null : withEq
   // PPR: over-ear ikut model 2013; IEM hanya bila inEarPpr membenarkan (rig 711 + Harman in-ear 2019)
   const over = rigClassOfRig(c.rig) === 'over-ear'
   const rate = (pts) => {
@@ -237,11 +243,15 @@ export function describeDeviation(dev) {
 
 export function DeviationPanel({ curves, targetPoints, targetName }) {
   if (!targetPoints || !curves.length) return null
-  const rows = curves.map((c) => ({ c, dev: deviationByBand(c.points, targetPoints) })).filter((r) => r.dev)
+  const rows = curves.map((c) => {
+    const points = pointsWithEq(c)
+    return { c, dev: deviationByBand(points, targetPoints), eq: points !== c.points }
+  }).filter((r) => r.dev)
   if (!rows.length) return null
   return (
     <div className="scorepanel devpanel">
       <h3>Deviation from {targetName} by band</h3>
+      {rows.some((r) => r.eq) && <p className="hint">With your EQ applied</p>}
       <div className="dev-grid" role="table" aria-label="Deviation from target by frequency band, in dB">
         <div className="dev-row dev-head" role="row">
           <span className="dev-name" role="columnheader" />
