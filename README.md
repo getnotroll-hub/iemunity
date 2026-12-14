@@ -4,7 +4,7 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.8.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.8.1-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 **[⬇ Download for Windows](https://github.com/getnotroll-hub/iemunity/releases/latest)** · [Quick start](#-quick-start) · [Report your dongle](https://github.com/getnotroll-hub/iemunity/issues/new?template=dongle-report.yml)
 
@@ -27,6 +27,14 @@ Compare **12,000+ measurements** from the world's largest public databases, gene
 ---
 
 ## 🆕 What's new
+
+**1.8.1**
+- **Same IEM from another source or rig** can now be added, and each curve keeps its own EQ
+- **AutoEQ** no longer returns "already matches" when the difference is far beyond the gain limit
+- **A failed download** no longer loads another measurement of the same name
+- **Import** — REW phase columns are skipped, the app's own CSV export reads back completely, `+` gains and JSON files with a byte-order mark work
+- **Rank vs target** and **Find similar** use both channels, and left / right are averaged by frequency
+- **Normalize** and **Target adj** are remembered between sessions
 
 **1.8.0**
 - **Preference rating for IEMs** — Harman in-ear PPR for 711-rig measurements with *Harman in-ear 2019* selected: score panel, *Rank vs target* (and its CSV) and EQ card
