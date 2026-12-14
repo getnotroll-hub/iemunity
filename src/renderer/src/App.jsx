@@ -19,7 +19,7 @@ import { makeBackup, parseBackup, backupFileName } from './deviceBackup'
 import { usePersisted } from './hooks/usePersisted'
 import { parseData, cleanCurves, cleanView } from './data'
 import { sanitizeFilters } from './eqImport'
-import { filterChainDb, calcPreamp, interpolate, TARGET_CTRL_FREQS, denseFromControlPoints, eqToEqualizerApo } from './dsp'
+import { filterChainDb, sideOf, calcPreamp, interpolate, TARGET_CTRL_FREQS, denseFromControlPoints, eqToEqualizerApo } from './dsp'
 import { makeT, installDomTranslator, HTML_LANG, LANGS } from './i18n'
 import { buildReport } from './report'
 import { cardModel, cardFileName, drawEqCard } from './eqCard'
@@ -37,7 +37,6 @@ import { useShortcuts, SHORTCUTS } from './hooks/useShortcuts'
 import { useDeviceContext, useAutoProfiles } from './hooks/useAutoProfiles'
 
 // lengkung yang memaparkan saluran L atau R menunjukkan filter saluran itu; 'avg' menunjukkan purata
-const sideOf = (c) => (c.channelMode === 'L' || c.channelMode === 'R' ? c.channelMode : undefined)
 const COLORS = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#9575cd', '#4db6ac', '#e57373', '#ba68c8', '#a1887f', '#90a4ae', '#ffd54f', '#64b5f6']
 // warna pertama yang belum dipakai — `cs.length % 12` bagi warna sama bila curve tengah dibuang
 const nextColor = (cs) => COLORS.find((c) => !cs.some((x) => x.color === c)) || COLORS[cs.length % COLORS.length]

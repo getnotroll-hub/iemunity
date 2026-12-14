@@ -218,7 +218,7 @@ export function RankByTarget({ models, target, targetName, targetKey, baseTarget
           {[10, 25, 50].map((n) => <option key={n} value={n}>Top {n}</option>)}
         </select>
       </div>
-      <p className="hint">Tip: use the Target adj sliders (bass / treble) in the toolbar to describe your taste, then rank. The database has no prices — add them to items in My Collection.</p>
+      <p className="hint">Tip: use the Target adj sliders (bass / treble) (toolbar → More) to describe your taste, then rank. The database has no prices — add them to items in My Collection.</p>
       {!target && <p className="hint">Pick a target in the toolbar, then rank models measured on the same rig type.</p>}
       {progress && <p className="hint" role="status">{progress}</p>}
       {results && results.length > 0 && <div className="row"><button onClick={exportCsv}>⬇ Export ranking CSV</button></div>}

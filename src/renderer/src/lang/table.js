@@ -213,7 +213,7 @@ export const ROWS = [
   ['Maximum price (collection items only)', 'Harga maksimum (item koleksi sahaja)', 'Harga maksimum (hanya item koleksi)', '最高价格（仅限收藏项）'],
   ['How many results', 'Bilangan keputusan', 'Jumlah hasil', '结果数量'],
   ['Top', 'Teratas', 'Teratas', '前'],
-  ['Tip: use the Target adj sliders (bass / treble) in the toolbar to describe your taste, then rank. The database has no prices — add them to items in My Collection.', 'Petua: gunakan peluncur Laras sasaran (bass / treble) pada bar alat untuk menerangkan citarasa anda, kemudian susun. Pangkalan data tiada harga — tambahkannya pada item dalam Koleksi Saya.', 'Tips: gunakan slider Penyesuaian target (bass / treble) di toolbar untuk menggambarkan selera Anda, lalu urutkan. Basis data tidak memiliki harga — tambahkan pada item di Koleksi Saya.', '提示：用工具栏中的目标调整滑块（低频/高频）描述你的口味，再进行排名。数据库没有价格——请在“我的收藏”中为条目添加价格。'],
+  ['Tip: use the Target adj sliders (bass / treble) (toolbar → More) to describe your taste, then rank. The database has no prices — add them to items in My Collection.', 'Petua: gunakan peluncur Laras sasaran (bass / treble) (bar alat → Lagi) untuk menerangkan citarasa anda, kemudian susun. Pangkalan data tiada harga — tambahkannya pada item dalam Koleksi Saya.', 'Tips: gunakan slider Penyesuaian target (bass / treble) (toolbar → Lainnya) untuk menggambarkan selera Anda, lalu urutkan. Basis data tidak memiliki harga — tambahkan pada item di Koleksi Saya.', '提示：用工具栏 → 更多中的目标调整滑块（低频/高频）描述你的口味，再进行排名。数据库没有价格——请在“我的收藏”中为条目添加价格。'],
   ['⬇ Export ranking CSV', '⬇ Eksport kedudukan CSV', '⬇ Ekspor peringkat CSV', '⬇ 导出排名 CSV'],
   ['Pick a target in the toolbar, then rank models measured on the same rig type.', 'Pilih sasaran pada bar alat, kemudian susun model yang diukur pada jenis rig yang sama.', 'Pilih target di toolbar, lalu urutkan model yang diukur pada jenis rig yang sama.', '先在工具栏选择目标，再对同类测量设备下的型号排名。'],
   ['Blind A/B Test', 'Ujian Buta A/B', 'Uji Buta A/B', 'A/B 盲测'],
@@ -337,6 +337,9 @@ export const ROWS = [
   // ── Toolbar ──
   ['Graph controls', 'Kawalan graf', 'Kontrol grafik', '图表控制'],
   ['Target', 'Sasaran', 'Target', '目标'],
+  ['More', 'Lagi', 'Lainnya', '更多'],
+  ['Less', 'Kurang', 'Ringkas', '收起'],
+  ['Without EQ → with EQ', 'Tanpa EQ → dengan EQ', 'Tanpa EQ → dengan EQ', '未加 EQ → 加 EQ'],
   ['None', 'Tiada', 'Tidak ada', '无'],
   ['Smoothing', 'Pelicinan', 'Perataan', '平滑'],
   ['off', 'mati', 'mati', '关'],

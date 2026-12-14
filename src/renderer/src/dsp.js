@@ -101,6 +101,9 @@ function chainDb(filters, freq, fs) {
   return db
 }
 
+// telinga yang ditunjukkan lengkung: hanya L / R tunggal, selain itu kedua-duanya
+export const sideOf = (c) => (c.channelMode === 'L' || c.channelMode === 'R' ? c.channelMode : undefined)
+
 export function applyFiltersToPoints(points, filters, fs = 48000, side) {
   return points.map(([f, v]) => [f, v + filterChainDb(filters, f, fs, side)])
 }

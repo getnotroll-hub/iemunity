@@ -156,6 +156,7 @@ h3 { margin-top: 18px; }
 .tb-group { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .tb-group + .tb-group { padding-left: 16px; border-left: 1px solid var(--border); }
 .tb-right { margin-left: auto; }
+.toolbar-more[hidden] { display: none; }
 .tb-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-2); }
 .tb-field select { max-width: 200px; font-size: 12.5px; color: var(--text); }
 .tb-label { white-space: nowrap; }
@@ -252,6 +253,7 @@ h3 { margin-top: 18px; }
 .score-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px; }
 .score-row .cname { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
 .score-row .score { font-size: 16px; font-weight: bold; min-width: 30px; text-align: right; }
+.score-row .score-before { color: var(--text-2); font-size: 12.5px; }
 .score.good { color: var(--ok); } .score.mid { color: var(--warn); } .score.low { color: var(--bad); }
 .score-row .rms { min-width: 60px; text-align: right; }
 .ampcalc { font-size: 12.5px; }
