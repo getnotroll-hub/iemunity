@@ -4,7 +4,7 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.7.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.8.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 **[⬇ Download for Windows](https://github.com/getnotroll-hub/iemunity/releases/latest)** · [Quick start](#-quick-start) · [Report your dongle](https://github.com/getnotroll-hub/iemunity/issues/new?template=dongle-report.yml)
 
@@ -28,6 +28,13 @@ Compare **12,000+ measurements** from the world's largest public databases, gene
 
 ## 🆕 What's new
 
+**1.8.0**
+- **Preference rating for IEMs** — Harman in-ear PPR for 711-rig measurements with *Harman in-ear 2019* selected: score panel, *Rank vs target* (and its CSV) and EQ card
+- **Over-ear PPR values change, mostly downwards** — the slope penalty was about 30% too small; it now matches AutoEq's formula
+- **Scores before → after EQ** in the score panel; the *Deviation by band* table now includes your EQ
+- **Simpler toolbar** — smoothing, overlays, export, EQ card and help are now under **More**
+- **Dongle report form** on GitHub for the output of *Copy dongle report*
+
 **1.7.0**
 - **Left / right EQ** — each filter can apply to both ears, left or right. Works in the graph, audition and Equalizer APO; formats and dongles that cannot hold it say so instead of dropping filters
 - **Average measurements** — Tools → combine several curves of the same IEM (same rig only)
@@ -38,7 +45,7 @@ Compare **12,000+ measurements** from the world's largest public databases, gene
 - **Moondrop Pull** keeps empty slots, so filters no longer move up (not tested on hardware)
 
 **1.6.0**
-- **Shareable EQ card** — *Copy EQ card* / *Card* in the toolbar make one image with the graph after EQ, the filters, the fit score before and after, and a link to the project
+- **Shareable EQ card** — *Copy EQ card* / *Card* in the toolbar (under *More* since 1.8.0) make one image with the graph after EQ, the filters, the fit score before and after, and a link to the project
 - **Crashes fixed** — a broken share link, state file, saved session or phone book entry is now ignored instead of crashing the app or emptying the database
 - **Dongle push** — FiiO dongles that disconnect after saving are no longer reported as a failed push (checked with a simulated device, not real hardware)
 - **Equalizer APO live sync** now follows when you disable every filter
