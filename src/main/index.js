@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, session, shell, Tray, Menu, globalShortcut, nativeImage } from 'electron'
 import { join, dirname, basename } from 'path'
 import fs from 'fs'
-import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels, isMeasurementCacheFile } from './parsers'
+import { parseSquigRew, parseAutoeqCsv, parseRewCsv, bookToModels, squigBookToModels, isMeasurementCacheFile, mayUseCrinacle } from './parsers'
 import { lookup as dnsLookup } from 'dns/promises'
 import https from 'node:https'
 import { isPrivateAddress, allowPermission, readLimited } from './net'
@@ -707,6 +707,7 @@ ipcMain.handle('db-measurements', async (_e, name, rig, source) => {
     if (out.L || out.R) return out
   }
 
+  if (!crinModel && !mayUseCrinacle(source)) throw new Error(`Could not get this measurement from ${source} — check your connection, then try again`)
   const book = books[rig]
   if (!book) throw new Error('Unknown rig')
   const m = crinModel || bookToModels(book, rig).find((x) => x.name === name)

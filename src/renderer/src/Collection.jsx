@@ -53,7 +53,7 @@ export default function Collection({ collection, curves, onAdd, onRemove, onUpda
     onUpdate(c.name, { tags: [...(c.tags || []), t] })
   }
 
-  const available = curves.filter((c) => c.rig !== 'custom' && c.rig !== 'sim' && !collection.some((x) => x.name === c.name))
+  const available = curves.filter((c) => c.rig !== 'custom' && c.rig !== 'sim' && !collection.some((x) => x.name === (c.dbName || c.name)))
 
   return (
     <div className="collection">

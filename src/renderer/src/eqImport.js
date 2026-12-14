@@ -67,7 +67,8 @@ export function sanitizeFilters(arr) {
 }
 
 // Titik masuk tunggal: kenal pasti format → { format, filters, preamp, note }. Baling Error dengan mesej mesra bila tak boleh dibaca.
-export function parseAnyEq(text, opts = {}) {
+export function parseAnyEq(input, opts = {}) {
+  const text = String(input || '').replace(/^\uFEFF/, '')
   const format = detectEqFormat(text)
   if (format === 'parametric') {
     const { filters, preamp } = parseEqText(text)

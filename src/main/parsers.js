@@ -41,6 +41,10 @@ export function parseRewCsv(text) {
   return points
 }
 
+// Entri tanpa source (atau 'crinacle') boleh diambil daripada crinacle. Sumber lain yang gagal TIDAK boleh diganti senyap
+// dengan ukuran crinacle bernama sama — itu ukuran yang berlainan.
+export const mayUseCrinacle = (source) => !source || source === 'crinacle'
+
 const isPhone = (p) => typeof p === 'string' || !!(p && typeof p.name === 'string')
 
 // Fail yang dibuang oleh "Clear measurement cache": bukan buku telefon, bukan indeks AutoEq yang di-refresh

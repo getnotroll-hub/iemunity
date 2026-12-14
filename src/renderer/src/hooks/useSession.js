@@ -25,10 +25,10 @@ const slimPoints = (pts) => {
 
 export function serializeSession(s, withChannels) {
   return JSON.stringify({
-    curves: s.curves.map(({ id, name, rig, source, points, channels, channelMode, color, hidden, pinned, dash, weight, eqFilters, preamp }) => ({
-      id, name, rig, source, points: slimPoints(points), channels: withChannels ? slimChannels(channels) : {}, channelMode, color, hidden, pinned, dash, weight, eqFilters, preamp
+    curves: s.curves.map(({ id, name, dbName, rig, source, points, channels, channelMode, color, hidden, pinned, dash, weight, eqFilters, preamp }) => ({
+      id, name, dbName, rig, source, points: slimPoints(points), channels: withChannels ? slimChannels(channels) : {}, channelMode, color, hidden, pinned, dash, weight, eqFilters, preamp
     })),
-    eq: s.eqFilters, eqPreamp: s.eqPreamp, eqFor: s.eqForCurve, target: s.selectedTarget, smoothing: s.smoothing, normFreq: s.normFreq, normDb: s.normDb
+    eq: s.eqFilters, eqPreamp: s.eqPreamp, eqFor: s.eqForCurve, target: s.selectedTarget, smoothing: s.smoothing, normFreq: s.normFreq, normDb: s.normDb, normalize: s.normalize, targetAdj: s.targetAdj
   })
 }
 
@@ -53,6 +53,8 @@ export function useSession(s, set, setStatus) {
           set.setSmoothing(view.smoothing ?? 0.15)
           set.setNormFreq(view.normFreq || 1000)
           set.setNormDb(view.normDb || 0)
+          if (typeof saved.normalize === 'boolean') set.setNormalize(saved.normalize)
+          if (view.targetAdj) set.setTargetAdj(view.targetAdj)
         }
       }
     } catch (e) {
@@ -71,5 +73,5 @@ export function useSession(s, set, setStatus) {
     }, 800)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s.curves, s.eqFilters, s.eqPreamp, s.eqForCurve, s.selectedTarget, s.smoothing, s.normFreq, s.normDb])
+  }, [s.curves, s.eqFilters, s.eqPreamp, s.eqForCurve, s.selectedTarget, s.smoothing, s.normFreq, s.normDb, s.normalize, s.targetAdj])
 }
