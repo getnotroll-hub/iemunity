@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
 import { biquadCoeffs, biquadDb, binomialTwoSided, harmanPprOverEar, inEarPpr, rigClassOfRig, rigClassOfTarget, interpolate } from './dsp'
 import { calcPreferenceScore } from './Stats'
+import { mergeChannels } from './data'
 import { warn } from './log'
 import { safeSetItem } from './storage'
 export { binomialTwoSided }
@@ -44,7 +45,7 @@ export function FindSimilar({ curve, models, onLoad }) {
     setSearching(true)
     setResults(null)
     cancelRef.current = false
-    const pool = models.filter((m) => m.name !== curve.name && (m.rig === curve.rig || curve.rig === 'custom' || curve.rig === 'sim'))
+    const pool = models.filter((m) => m.name !== (curve.dbName || curve.name) && (m.rig === curve.rig || curve.rig === 'custom' || curve.rig === 'sim'))
     // Sampel sekata merentasi SELURUH pool — dulu `.slice(0, 400)` hanya mengimbas 400 model pertama (A–D sahaja),
     // jadi "paling serupa" sentiasa berat sebelah ke huruf awal.
     const stride = Math.max(1, pool.length / scanSize)
@@ -60,7 +61,7 @@ export function FindSimilar({ curve, models, onLoad }) {
       for (let j = 0; j < settled.length; j++) {
         const res = settled[j]
         if (res.status !== 'fulfilled' || !res.value) continue
-        const pts = res.value.AVG || res.value.L || res.value.R
+        const pts = mergeChannels(res.value).points // sama seperti graf (dulu saluran L sahaja)
         if (!pts || pts.length < 2) continue
         const dist = rmsDist(curve.points, pts)
         if (Number.isFinite(dist)) scored.push({ model: batch[j], dist })
@@ -167,7 +168,7 @@ export function RankByTarget({ models, target, targetName, targetKey, baseTarget
       const settled = await Promise.allSettled(batch.map((m) => window.api.dbMeasurements(m.name, m.rig, m.source)))
       settled.forEach((res, j) => {
         if (res.status !== 'fulfilled' || !res.value) return
-        const pts = res.value.AVG || res.value.L || res.value.R
+        const pts = mergeChannels(res.value).points
         const r = pts && pts.length > 1 ? calcPreferenceScore(pts, target.points) : null
         if (!r) return
         // PPR sentiasa terhadap sasaran asal; skor padanan mengikut sasaran yang sudah dilaraskan

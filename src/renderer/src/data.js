@@ -1,4 +1,26 @@
 import { sanitizeFilters } from './eqImport'
+import { interpolate } from './dsp'
+
+// ── Identiti lengkung: nama = kunci EQ pada graf, jadi setiap lengkung mesti bernama unik. `dbName` = nama asal ──
+const sourceKey = (s) => (!s || s === 'crinacle' ? '' : s)
+const rigShort = (r) => (/4620|5128/i.test(r || '') ? '5128' : r || '')
+export const sameCurve = (curves, m) => curves.some((c) => (c.dbName || c.name) === m.name && c.rig === (m.rig || 'custom') && sourceKey(c.source) === sourceKey(m.source))
+export function uniqueCurveName(curves, m) {
+  const taken = (n) => curves.some((c) => c.name === n)
+  if (!taken(m.name)) return m.name
+  const base = `${m.name} (${sourceKey(m.source) || rigShort(m.rig) || 'copy'})`
+  let name = base
+  for (let k = 2; taken(name); k++) name = `${base} ${k}`
+  return name
+}
+
+// L + R → purata mengikut FREKUENSI (dulu mengikut nombor baris — salah bila dua fail berlainan grid)
+export function mergeChannels(channels) {
+  const { AVG, L, R } = channels || {}
+  if (AVG) return { points: AVG, channelMode: 'avg' }
+  if (L && R && R.length) return { points: L.map(([f, v]) => [f, (v + interpolate(R, f)) / 2]), channelMode: 'avg' }
+  return { points: L || R, channelMode: L ? 'L' : 'R' }
+}
 
 // Lengkung daripada pautan kongsi / sesi / workspace: titik berangka sahaja, disusun; penapis dibersihkan
 export function cleanCurves(list) {
@@ -11,7 +33,8 @@ export function cleanCurves(list) {
       .filter(([f, v]) => Number.isFinite(f) && Number.isFinite(v) && f > 0)
       .sort((a, b) => a[0] - b[0])
     if (points.length < 2) continue
-    out.push({ ...c, name: String(c.name), points, eqFilters: sanitizeFilters(c.eqFilters) })
+    const name = uniqueCurveName(out, { ...c, name: String(c.name) })
+    out.push({ ...c, name, ...(name !== String(c.name) ? { dbName: c.dbName || String(c.name) } : {}), points, eqFilters: sanitizeFilters(c.eqFilters) })
   }
   return out
 }
@@ -47,9 +70,15 @@ function splitCols(line) {
   return line.split(/\s+/)
 }
 const toNum = (s) => (s == null ? NaN : parseFloat(String(s).trim().replace(/^"|"$/g, '').replace(',', '.')))
+// header boleh mengandungi nama berpetik dengan koma ("B, rev 2") — eksport CSV app sendiri menulisnya begitu
+function splitHeader(line) {
+  if (!line.includes('"') || line.includes('\t') || line.includes(';')) return splitCols(line)
+  return (line.match(/("(?:[^"]|"")*"|[^,]*)(,|$)/g) || []).map((c) => c.replace(/,$/, '').trim().replace(/^"(.*)"$/, '$1').replace(/""/g, '"')).slice(0, splitCols(line).length)
+}
 
 export function parseCSV(content) {
-  const lines = content.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !COMMENT_RE.test(l))
+  const all = content.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  const lines = all.filter((l) => !COMMENT_RE.test(l))
   const curves = []
   let current = null
 
@@ -58,9 +87,15 @@ export function parseCSV(content) {
   if (firstData >= 0) {
     const cols0 = splitCols(lines[firstData])
     const numeric0 = cols0.filter((c) => Number.isFinite(toNum(c))).length
-    if (numeric0 > 2 && cols0.every((c) => Number.isFinite(toNum(c)))) {
-      const headerLine = firstData > 0 ? lines[firstData - 1] : null
-      const headerParts = headerLine ? splitCols(headerLine) : []
+    // sel kosong dibenarkan: lengkung pada grid frekuensi berbeza tidak berkongsi setiap baris
+    if (cols0.length > 2 && numeric0 > 1 && cols0.every((c) => c === '' || Number.isFinite(toNum(c)))) {
+      let headerLine = firstData > 0 ? lines[firstData - 1] : null
+      if (!headerLine) {
+        // REW menulis header sebagai komen: "* Freq(Hz) SPL(dB) Phase(degrees)"
+        headerLine = all.filter((l) => COMMENT_RE.test(l)).map((l) => l.replace(COMMENT_RE, '').trim())
+          .reverse().find((l) => /freq/i.test(l) && splitCols(l).length === cols0.length) || null
+      }
+      const headerParts = headerLine ? splitHeader(headerLine) : []
       const hasHeader = headerParts.length > 1 && !headerParts.every((x) => Number.isFinite(toNum(x)))
       const names = hasHeader ? headerParts.slice(1).map((h) => h.trim()) : []
       const list = []
@@ -105,7 +140,7 @@ export function parseCSV(content) {
 
 export function parseData({ content, ext }) {
   if (ext === 'json') {
-    const data = JSON.parse(content)
+    const data = JSON.parse(content.replace(/^\uFEFF/, '')) // Notepad / PowerShell menyimpan dengan BOM
     if (Array.isArray(data)) {
       if (data.length && Array.isArray(data[0])) return [{ name: data.name || 'Imported', points: data }]
       return [{ name: data.name || 'Imported', points: data.map((d) => [d.frequency ?? d.freq ?? d.x, d.spl ?? d.db ?? d.y]).filter((p) => isFinite(p[0]) && isFinite(p[1])) }]

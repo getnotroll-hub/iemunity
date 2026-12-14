@@ -17,7 +17,7 @@ import GettingStarted from './components/GettingStarted'
 import { HANDLER_CAPS } from './deviceStatus'
 import { makeBackup, parseBackup, backupFileName } from './deviceBackup'
 import { usePersisted } from './hooks/usePersisted'
-import { parseData, cleanCurves, cleanView } from './data'
+import { parseData, cleanCurves, cleanView, mergeChannels, sameCurve, uniqueCurveName } from './data'
 import { sanitizeFilters } from './eqImport'
 import { filterChainDb, sideOf, calcPreamp, interpolate, TARGET_CTRL_FREQS, denseFromControlPoints, eqToEqualizerApo } from './dsp'
 import { makeT, installDomTranslator, HTML_LANG, LANGS } from './i18n'
@@ -44,6 +44,12 @@ const nextColor = (cs) => COLORS.find((c) => !cs.some((x) => x.color === c)) || 
 // kunci localStorage yang disandarkan; nilai teks biasa (bukan JSON) disenaraikan berasingan
 const LIBRARY_KEYS = ['favs', 'recents', 'eqPresets', 'customTargets', 'collection', 'hearingProfile', 'savedSims', 'workspaces', 'profiles', 'rigComp', 'autoSwitch', 'deviceAutoBackup', 'blindHistory', 'theme', 'accent', 'lang', 'sidebarWidth']
 const PLAIN_KEYS = ['theme', 'accent', 'lang', 'sidebarWidth']
+
+// nama paparan unik + nama asal (untuk muat semula daripada pangkalan data)
+const curveNames = (cs, m) => {
+  const name = uniqueCurveName(cs, m)
+  return name === m.name ? { name } : { name, dbName: m.name }
+}
 
 export default function App() {
   const { status, toast, setStatus } = useStatus()
@@ -147,8 +153,8 @@ export default function App() {
 
   // -- session auto-save/restore (lihat hooks/useSession.js) --
   useSession(
-    { curves, eqFilters, eqPreamp, eqForCurve, selectedTarget, smoothing, normFreq, normDb },
-    { setCurves, setEqFilters, setEqPreamp, setEqForCurve, setSelectedTarget, setSmoothing, setNormFreq, setNormDb },
+    { curves, eqFilters, eqPreamp, eqForCurve, selectedTarget, smoothing, normFreq, normDb, normalize, targetAdj },
+    { setCurves, setEqFilters, setEqPreamp, setEqForCurve, setSelectedTarget, setSmoothing, setNormFreq, setNormDb, setNormalize, setTargetAdj },
     setStatus
   )
 
@@ -317,7 +323,7 @@ export default function App() {
 
   const addModel = async (m, props) => {
     const modelRig = m.rig || 'custom'
-    const rejection = (cs) => (cs.some((c) => c.name === m.name && c.rig === modelRig)
+    const rejection = (cs) => (sameCurve(cs, { ...m, rig: modelRig })
       ? `${m.name} is already on the graph`
       : cs.length >= 10 ? 'Max 10 curves — remove one first' : null)
     try {
@@ -325,23 +331,12 @@ export default function App() {
       if (pre) { setStatus(pre); return } // tak perlu download measurement kalau pasti ditolak
       // model dengan points sendiri (crossover sim, shared, dll.) — terus add tanpa fetch
       if (Array.isArray(m.points) && m.points.length > 1) {
-        setCurves((cs) => (rejection(cs) ? cs : [...cs, { id: uid(), name: m.name, rig: modelRig, source: m.source || 'local', points: m.points, channels: {}, channelMode: 'avg', color: nextColor(cs), hidden: false, pinned: false, dash: m.dash || 'solid', weight: 2.2, eqFilters: m.eqFilters || [], ...(props || {}) }]))
+        setCurves((cs) => (rejection(cs) ? cs : [...cs, { id: uid(), ...curveNames(cs, { ...m, rig: modelRig }), rig: modelRig, source: m.source || 'local', points: m.points, channels: {}, channelMode: 'avg', color: nextColor(cs), hidden: false, pinned: false, dash: m.dash || 'solid', weight: 2.2, eqFilters: m.eqFilters || [], ...(props || {}) }]))
         setStatus(`Added: ${m.name}`)
         return
       }
       const channels = await window.api.dbMeasurements(m.name, m.rig, m.source)
-      let points
-      let channelMode = 'avg'
-      if (channels.AVG) {
-        points = channels.AVG
-        channelMode = 'avg'
-      } else if (channels.L && channels.R) {
-        const n = Math.min(channels.L.length, channels.R.length)
-        points = channels.L.slice(0, n).map(([f, v], i) => [f, (v + channels.R[i][1]) / 2])
-      } else {
-        points = channels.L || channels.R
-        channelMode = channels.L ? 'L' : 'R'
-      }
+      const { points, channelMode } = mergeChannels(channels)
       if (!points || !points.length) {
         setStatus(`Empty measurement for ${m.name}`)
         return
@@ -349,7 +344,7 @@ export default function App() {
       // semak semula selepas await (user mungkin klik dua kali / tambah curve lain sementara menunggu)
       const post = rejection(curvesRef.current)
       if (post) { setStatus(post); return }
-      setCurves((cs) => (rejection(cs) ? cs : [...cs, { id: uid(), name: m.name, rig: m.rig, source: m.source || 'crinacle', points, channels, channelMode, color: nextColor(cs), hidden: false, pinned: false, dash: 'solid', weight: 2.2, ...(props || {}) }]))
+      setCurves((cs) => (rejection(cs) ? cs : [...cs, { id: uid(), ...curveNames(cs, m), rig: m.rig, source: m.source || 'crinacle', points, channels, channelMode, color: nextColor(cs), hidden: false, pinned: false, dash: 'solid', weight: 2.2, ...(props || {}) }]))
       lib.trackRecent(m)
       setStatus(`Added: ${m.name} (${rigLabel(m.rig)}${m.source ? ` · ${m.source}` : ''})`)
     } catch (e) {
@@ -364,10 +359,7 @@ export default function App() {
       const ch = c.channels || {}
       if (mode === 'L' && ch.L) points = ch.L
       else if (mode === 'R' && ch.R) points = ch.R
-      else if (mode === 'avg' && ch.L && ch.R) {
-        const n = Math.min(ch.L.length, ch.R.length)
-        points = ch.L.slice(0, n).map(([f, v], j) => [f, (v + ch.R[j][1]) / 2])
-      }
+      else if (mode === 'avg' && ch.L && ch.R) points = mergeChannels({ L: ch.L, R: ch.R }).points
       return { ...c, channelMode: mode, points }
     }))
   }
@@ -653,11 +645,7 @@ export default function App() {
       // pautan kongsi squig.link (?share=A,B) → muat turun L/R setiap model, purata
       if (/squig\.link/i.test(u) && /[?&]share=/.test(u)) {
         const res = await window.api.importSquig(u)
-        const avg = (L, R) => {
-          if (L && R) { const n = Math.min(L.length, R.length); return L.slice(0, n).map(([f, v], i) => [f, (v + R[i][1]) / 2]) }
-          return L || R
-        }
-        const added = addImportedCurves(res.curves.map((c) => ({ name: c.name, points: avg(c.channels.L, c.channels.R) })), res.site)
+        const added = addImportedCurves(res.curves.map((c) => ({ name: c.name, points: mergeChannels(c.channels).points })), res.site)
         if (added) setUrl('')
         if (res.failed.length) setStatus(`Imported ${added} from ${res.site}. Not found: ${res.failed.join(', ')}`)
         return
@@ -786,7 +774,7 @@ export default function App() {
 
   const shareState = async () => {
     const state = {
-      curves: curves.map((c) => ({ name: c.name, rig: c.rig, source: c.source, channelMode: c.channelMode, hidden: c.hidden, dash: c.dash, weight: c.weight })),
+      curves: curves.map((c) => ({ name: c.dbName || c.name, rig: c.rig, source: c.source, channelMode: c.channelMode, hidden: c.hidden, dash: c.dash, weight: c.weight })),
       selectedTarget, smoothing, normalize, normFreq, normDb, xDomain, yDomain, targetAdj
     }
     if (window.api) {
@@ -817,7 +805,7 @@ export default function App() {
       }
       // apply per-curve props (hanya gaya — channelMode tak boleh dipaksa tanpa tukar points)
       setCurves((cs) => cs.map((c) => {
-        const sc = (p.curves || []).find((x) => x.name === c.name && x.rig === c.rig)
+        const sc = (p.curves || []).find((x) => sameCurve([c], x))
         return sc ? { ...c, hidden: !!sc.hidden, dash: sc.dash || c.dash, weight: sc.weight || c.weight } : c
       }))
       setStatus('Share state loaded')

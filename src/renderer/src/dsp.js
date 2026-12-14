@@ -253,8 +253,8 @@ export function autoEQ(measurement, target, opts = {}) {
       const fc = worst * fMul
       if (fc < freqMin || fc > freqMax) continue
       for (const gainMul of GAINS) {
-        const gain = worstVal * gainMul
-        if (Math.abs(gain) > gainMax) continue
+        // dikapit, bukan dilangkau: dulu ralat yang jauh melebihi had menghasilkan SIFAR filter ("already matches")
+        const gain = Math.max(-gainMax, Math.min(gainMax, worstVal * gainMul))
         for (const q of qGridFor(fc)) {
           for (const type of TYPES) {
             // shelf hanya relevan di hujung spektrum — elak shelf di mids
@@ -437,7 +437,7 @@ export function parseEqText(text) {
   const filters = []
   const lines = text.split(/\r?\n/)
   let preamp = 0
-  const pm = text.match(/Preamp:\s*(-?[\d.]+)/i)
+  const pm = text.match(/Preamp:\s*([+-]?[\d.]+)/i)
   if (pm) preamp = parseFloat(pm[1])
   let side // blok "Channel:" semasa (Equalizer APO)
   let skip = false
@@ -453,7 +453,7 @@ export function parseEqText(text) {
     // "Filter 1: ON PK …" (AutoEq/Poweramp) DAN "Filter: ON PK …" (config.txt Equalizer APO — tiada nombor) — dulu hanya yang pertama
     if (!/^\s*Filter\s*\d*\s*:/i.test(line)) continue
     const fc = line.match(/Fc\s+([\d.]+)\s*Hz/i)
-    const g = line.match(/Gain\s+(-?[\d.]+)\s*dB/i)
+    const g = line.match(/Gain\s+([+-]?[\d.]+)\s*dB/i)
     const q = line.match(/\bQ\s+([\d.]+)/i)
     const bw = line.match(/\bBW\s+Oct\s+([\d.]+)/i) // APO boleh nyatakan lebar jalur dalam oktaf, bukan Q
     const typeM = line.match(/\b(PK|LSQ|HSQ|LSC|HSC|LS|HS|LPQ|HPQ|LP|HP|NO)\b/i)

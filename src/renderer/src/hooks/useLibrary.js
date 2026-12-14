@@ -29,9 +29,9 @@ export function useLibrary() {
   }, [setRecents])
 
   const toggleCollection = (c) => setCollection((col) => (
-    col.some((x) => x.name === c.name)
-      ? col.filter((x) => x.name !== c.name)
-      : [...col, { name: c.name, rig: c.rig, source: c.source, files: c.files, note: '', tags: [], rating: 0, price: null }]
+    col.some((x) => x.name === (c.dbName || c.name))
+      ? col.filter((x) => x.name !== (c.dbName || c.name))
+      : [...col, { name: c.dbName || c.name, rig: c.rig, source: c.source, files: c.files, note: '', tags: [], rating: 0, price: null }]
   ))
   // patch: { note?, tags?, rating?, price? }
   const updateCollectionItem = (name, patch) => setCollection((col) => col.map((x) => (x.name === name ? { ...x, ...patch } : x)))
