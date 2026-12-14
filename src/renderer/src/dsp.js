@@ -598,6 +598,7 @@ export function rigClassOfRig(rig) {
 export function rigClassOfTarget(name) {
   const t = name || ''
   if (/5128|LMG|JM-1/i.test(t)) return '5128'
+  if (/in-ear/i.test(t)) return '711' // "oratory1990 in-ear" ialah sasaran IEM, walaupun oratory juga mengukur over-ear
   if (/oratory|Innerfidelity|Rtings|HMS|GRAS|over-ear/i.test(t)) return 'over-ear'
   return '711'
 }

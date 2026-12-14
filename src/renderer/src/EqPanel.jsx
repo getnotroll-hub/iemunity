@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react'
 import workletUrl from './eq-worklet.js?url'
 import Card from './components/Card'
 import { parseAnyEq } from './eqImport'
-import { autoEQ, calcPreamp, eqToText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, eqCascadeCoeffs, GAINLESS_TYPES, SOUND_SIGNATURES, hasChannelFilters, channelOf } from './dsp'
+import { rigClassOfTarget, autoEQ, calcPreamp, eqToText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, eqCascadeCoeffs, GAINLESS_TYPES, SOUND_SIGNATURES, hasChannelFilters, channelOf } from './dsp'
 
 const MAX_LIVE = 16 // biquad pra-bina — tambah/buang filter semasa main tak perlu restart audio
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
@@ -122,12 +122,7 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
   }, [targetPoints])
 
   // rig compatibility: 711 targets vs 5128 targets
-  const rigOfTarget = (t) => {
-    if (!t) return null
-    if (/5128|LMG|JM-1/i.test(t)) return '5128'
-    if (/oratory|Innerfidelity|Rtings|HMS|GRAS|over-ear/i.test(t)) return 'over-ear'
-    return '711'
-  }
+  const rigOfTarget = (t) => (t ? rigClassOfTarget(t) : null) // satu peraturan untuk ranking dan AutoEQ
   const rigOfCurve = (c) => {
     if (!c) return null
     const r = c.rig || ''
