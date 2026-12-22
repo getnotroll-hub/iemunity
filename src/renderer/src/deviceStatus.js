@@ -21,6 +21,12 @@ export function canVerifyPush(handler, modelConfig, count) {
   return true
 }
 
+// Adakah Push benar-benar menghantar pre-amp ke dongle? (sepadan dengan pushXxx dalam DevicePanel.jsx)
+export function sendsPreamp(handler, modelConfig) {
+  if (handler === 'fiio' || handler === 'jdslabs') return true
+  return ['walkplay', 'ktmicro', 'moondrop'].includes(handler) && modelConfig?.deviceHandlesPregain === false
+}
+
 export const balanceLabel = (v) => (!v ? 'Center' : v > 0 ? `L+${v}` : `R+${-v}`)
 
 // Laporan pengesahan perkakasan sebenar. KOSONG sengaja: kod ini porting protokol sumber terbuka dan penulis tak boleh

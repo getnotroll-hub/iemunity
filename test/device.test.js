@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import { HID_DEVICE_CONFIG, SERIAL_DEVICE_CONFIG, PEQ_CONSTRAINTS, matchHidDevice, resolveConstraints } from '../src/renderer/src/deviceConfig'
-import { HANDLER_CAPS, deviceRows } from '../src/renderer/src/deviceStatus'
+import { HANDLER_CAPS, deviceRows, sendsPreamp } from '../src/renderer/src/deviceStatus'
 
 const panel = fs.readFileSync(new URL('../src/renderer/src/DevicePanel.jsx', import.meta.url), 'utf8')
 
@@ -56,5 +56,18 @@ describe('capability table matches DevicePanel.jsx', () => {
     const rows = deviceRows()
     for (const v of [...HID_DEVICE_CONFIG, ...SERIAL_DEVICE_CONFIG]) expect(rows.some((r) => r.manufacturer === v.manufacturer), v.manufacturer).toBe(true)
     expect(rows.every((r) => Array.isArray(r.reports))).toBe(true)
+  })
+})
+
+describe('which pushes include the pre-amp', () => {
+  it('matches what DevicePanel actually writes', () => {
+    expect(sendsPreamp('fiio', {})).toBe(true)
+    expect(sendsPreamp('jdslabs', {})).toBe(true)
+    expect(sendsPreamp('fosi', { deviceHandlesPregain: false })).toBe(false)
+    for (const h of ['walkplay', 'ktmicro', 'moondrop']) {
+      expect(sendsPreamp(h, {})).toBe(false)
+      expect(sendsPreamp(h, { deviceHandlesPregain: true })).toBe(false)
+      expect(sendsPreamp(h, { deviceHandlesPregain: false })).toBe(true)
+    }
   })
 })

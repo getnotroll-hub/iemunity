@@ -3,9 +3,8 @@ import { HID_DEVICE_CONFIG, SERIAL_DEVICE_CONFIG, matchHidDevice, resolveConstra
 import { warn, getLog } from './log'
 import { buildDeviceReport, ISSUES_URL } from './deviceReport'
 import Card from './components/Card'
-import { compareEq } from './eqCompare'
 import { calcPreamp, hasChannelFilters } from './dsp'
-import { HANDLER_CAPS, canVerifyPush, balanceLabel } from './deviceStatus'
+import { HANDLER_CAPS, canVerifyPush, balanceLabel, sendsPreamp } from './deviceStatus'
 import { makeBackup } from './deviceBackup'
 import {
   FIIO, fiioParseGain, NUM_TO_TYPE, WP, WP_NUM_TYPE, KTM, MD,
@@ -598,7 +597,8 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       if (canRead && (autoBackup || opts.skipIfSame)) {
         setStatus('Reading the dongle’s current EQ…')
         const current = await pullForBackup()
-        if (opts.skipIfSame && current && compareEq({ filters: current, preamp: 0 }, { filters: want, preamp: 0 }).inSync) {
+        // verifyReadback mengabaikan band kosong (gandaan 0) yang dipulangkan peranti selain filter kita
+        if (opts.skipIfSame && current && !verifyReadback(want, current).length) {
           const msg = 'The dongle already holds this EQ — nothing to push'
           setStatus(msg)
           if (opts.automatic && onNotify) onNotify(msg)
@@ -1030,7 +1030,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       const active = filters.filter((f) => f.enabled !== false).slice(0, d.constraints?.maxFilters ?? 10)
       const n = active.length
       // Element IV: text protocol "SET PEQ i type freq gain q\n"
-      await writer.write(new TextEncoder().encode(jdsCommand(active, preamp)))
+      await writer.write(new TextEncoder().encode(jdsCommand(active, preamp, d.constraints?.maxFilters ?? 10)))
       setStatus(`Pushed ${n} filters to ${d.model}`)
     } catch (e) {
       pushFailedRef.current = true
@@ -1076,7 +1076,9 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
             <button className="primary" disabled={busy} onClick={push}>{busy ? '…' : '⬆ Push to device'}</button>
             <button disabled={busy} onClick={pullLocked}>⬇ Pull from device</button>
           </div>
-          <p className="hint">Push writes {Math.min(filters.filter((f) => f.enabled !== false).length, connected.constraints?.maxFilters ?? 10)} filters + pre-amp {(preamp || 0).toFixed(1)} dB to the device DSP.</p>
+          <p className="hint">Push writes {Math.min(filters.filter((f) => f.enabled !== false).length, connected.constraints?.maxFilters ?? 10)} filters{sendsPreamp(devRef.current?.handler, devRef.current?.modelConfig)
+              ? ` + pre-amp ${(preamp || 0).toFixed(1)} dB to the device DSP.`
+              : ` to the device DSP. The pre-amp (${(preamp || 0).toFixed(1)} dB) is not sent to this dongle — if it distorts, lower the volume.`}</p>
 
           <div className="row">
             <button onClick={copyReport} title="Copies device details and recent messages, so a problem or a success can be reported">📋 Copy dongle report</button>

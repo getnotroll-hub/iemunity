@@ -215,6 +215,7 @@ export default function App() {
       if (typeof state.target === 'string') setSelectedTarget(state.target)
       if (typeof state.eqFor === 'string' && state.eqFor) setEqForCurve(state.eqFor)
       if (sharedEq) {
+        setPreampOverride(null)
         setEqFilters(sharedEq)
         setEqPreamp(Number.isFinite(state.eqPreamp) ? state.eqPreamp : calcPreamp(sharedEq))
       }
@@ -298,9 +299,10 @@ export default function App() {
   // switch EQ target: pindah state dari curve baru; override filters/preamp kalau diberi (preset load)
   // kalau curve baru tiada EQ tapi global ada (right-click/import), attach global — jangan clear senyap
   const switchEqTarget = (name, filters, preamp) => {
-    if (filters !== undefined) recordHistory(null) // load preset = langkah yang boleh di-undo
+    if (filters !== undefined) recordHistory(null, name) // load preset = langkah yang boleh di-undo
     setEqForCurve(name)
     if (filters !== undefined) {
+      setPreampOverride(null) // pre-amp preset dipakai tepat; override lama akan menimpanya pada suntingan seterusnya (clip)
       setEqFilters(filters)
       setEqPreamp(preamp || 0)
       setCurves((cs) => cs.map((c) => (c.name === name ? { ...c, eqFilters: filters, preamp: preamp || 0 } : c)))
@@ -309,6 +311,7 @@ export default function App() {
     const c = curves.find((x) => x.name === name)
     const cf = c?.eqFilters || []
     if (cf.length) {
+      setPreampOverride(null)
       setEqFilters(cf)
       setEqPreamp(c?.preamp || 0)
     }
@@ -395,11 +398,16 @@ export default function App() {
   const redoStack = useRef([])
   const lastRec = useRef({ key: null, t: 0 })
   const [, setHistTick] = useState(0)
-  const recordHistory = (key) => {
+  // `other` = lengkung selain `eqForCurve` yang akan ditulis ganti (preset/profil untuk lengkung lain) — undo mesti memulihkannya juga
+  const snapshot = (other) => {
+    const c = other && other !== eqForCurve ? curves.find((x) => x.name === other) : null
+    return { filters: eqFilters, preamp: eqPreamp, target: eqForCurve, override: preampOverride, other: c ? { name: c.name, eqFilters: c.eqFilters, preamp: c.preamp } : null }
+  }
+  const recordHistory = (key, other) => {
     const now = Date.now()
     if (key && lastRec.current.key === key && now - lastRec.current.t < 900) { lastRec.current.t = now; return }
     lastRec.current = { key, t: now }
-    undoStack.current.push({ filters: eqFilters, preamp: eqPreamp, target: eqForCurve })
+    undoStack.current.push(snapshot(other))
     if (undoStack.current.length > 100) undoStack.current.shift()
     redoStack.current = []
     setHistTick((n) => n + 1)
@@ -408,12 +416,17 @@ export default function App() {
     setEqFilters(s.filters)
     setEqPreamp(s.preamp)
     setEqForCurve(s.target)
-    setCurves((cs) => cs.map((c) => (c.name === s.target ? { ...c, eqFilters: s.filters, preamp: s.preamp } : c)))
+    setPreampOverride(s.override)
+    setCurves((cs) => cs.map((c) => {
+      if (c.name === s.target) return { ...c, eqFilters: s.filters, preamp: s.preamp }
+      if (s.other && c.name === s.other.name) return { ...c, eqFilters: s.other.eqFilters, preamp: s.other.preamp }
+      return c
+    }))
   }
   const undo = () => {
     const s = undoStack.current.pop()
     if (!s) return
-    redoStack.current.push({ filters: eqFilters, preamp: eqPreamp, target: eqForCurve })
+    redoStack.current.push(snapshot(s.other?.name || s.target))
     lastRec.current = { key: null, t: 0 }
     restoreSnapshot(s)
     setHistTick((n) => n + 1)
@@ -422,7 +435,7 @@ export default function App() {
   const redo = () => {
     const s = redoStack.current.pop()
     if (!s) return
-    undoStack.current.push({ filters: eqFilters, preamp: eqPreamp, target: eqForCurve })
+    undoStack.current.push(snapshot(s.other?.name || s.target))
     lastRec.current = { key: null, t: 0 }
     restoreSnapshot(s)
     setHistTick((n) => n + 1)
@@ -444,7 +457,7 @@ export default function App() {
   // opts.absolutePreamp: gunakan `preamp` yang diberi TEPAT (profil/preset/peranti) dan buang override manual —
   // kalau tidak, override lama menimpa pre-amp profil dan EQ boleh clip.
   const onFiltersChange = (filters, preamp, targetName, historyKey, opts) => {
-    recordHistory(historyKey || null)
+    recordHistory(historyKey || null, targetName)
     if (opts && opts.absolutePreamp) setPreampOverride(null)
     else preamp = preampOverride !== null ? preampOverride : preamp
     let target = targetName || eqForCurve
@@ -458,6 +471,9 @@ export default function App() {
         eqAutoPicked.current = true
         setStatus(`EQ applied to "${c.name}"`)
       }
+    } else if (target !== eqForCurve) {
+      setEqForCurve(target) // profil untuk lengkung lain: tanpa ini suntingan seterusnya menulis ke lengkung lama
+      eqAutoPicked.current = true
     }
     setEqFilters(filters)
     setEqPreamp(preamp || 0)
@@ -576,6 +592,11 @@ export default function App() {
     lib.putSim({ name, points: sim.points, source: sim.source, savedAt: new Date().toISOString() })
     // rename curve on graph supaya senang rujuk
     setCurves((cs) => cs.map((c) => ((c.id || c.name) === (sim.id || sim.name) ? { ...c, name, savedSim: true } : c)))
+    if (eqForCurve === sim.name) setEqForCurve(name)
+    for (const h of [...undoStack.current, ...redoStack.current]) {
+      if (h.target === sim.name) h.target = name
+      if (h.other?.name === sim.name) h.other = { ...h.other, name }
+    }
     setStatus(`Sim "${name}" saved`)
   }
   const loadSim = (s) => addModel({ ...s, rig: 'sim', source: 'saved sim', points: s.points })
@@ -602,6 +623,7 @@ export default function App() {
     const ws = lib.workspaces[name]
     if (!ws) return
     setCurves(cleanCurves(ws.curves))
+    setPreampOverride(null)
     setEqFilters(sanitizeFilters(ws.eqFilters))
     setEqPreamp(+ws.eqPreamp || 0)
     setEqForCurve(ws.eqForCurve || '')
