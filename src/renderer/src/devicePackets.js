@@ -18,6 +18,10 @@ export function verifyReadback(want, after, tol = { freq: 1, gain: 0.06, q: 0.03
   return bad
 }
 
+// Had pre-amp sebelum ditulis ke perkakasan (sama dengan had medan dalam UI). Daftar peranti hanya 8/16 bit: nilai melampau
+// daripada fail import (cth. −200) akan berpusing menjadi GANDAAN (+56 dB).
+const safePreamp = (v) => (Number.isFinite(+v) ? Math.min(10, Math.max(-30, +v)) : 0)
+
 // ── FiiO / JadeAudio / CrinEar ──
 export const FIIO = {
   FILTER_COUNT: 0x18,
@@ -51,7 +55,7 @@ export const NUM_TO_TYPE = { 0: 'PK', 1: 'LSQ', 2: 'HSQ' }
 
 // gandaan global: maxGain + preamp (peranti memotong headroom sendiri); bait rendah dahulu (little-endian)
 export function fiioGlobalGainPacket(maxGain, preamp) {
-  const globalGain = Math.round((maxGain + (preamp || 0)) * 10)
+  const globalGain = Math.round((maxGain + safePreamp(preamp)) * 10)
   return [FIIO.SET_H1, FIIO.SET_H2, 0, 0, FIIO.GLOBAL_GAIN, 2, globalGain & 0xff, (globalGain >> 8) & 0xff, 0, FIIO.END]
 }
 export const fiioCountPacket = (n) => [FIIO.SET_H1, FIIO.SET_H2, 0, 0, FIIO.FILTER_COUNT, 1, n, 0, FIIO.END]
@@ -132,7 +136,7 @@ export function walkplayFilterPacket(i, f, mc, defaultSlot) {
 }
 // preamp melalui daftar gandaan global (hanya bila peranti tak mengendalikannya sendiri); `buffer` = headroom perkakasan tetap
 export function walkplayGainPacket(preamp, buffer) {
-  const gainToWrite = buffer !== null && buffer !== undefined ? Math.min(0, (preamp || 0) - buffer) : (preamp || 0)
+  const gainToWrite = buffer !== null && buffer !== undefined ? Math.min(0, safePreamp(preamp) - buffer) : safePreamp(preamp)
   return [WP.WRITE, WP.CMD.GLOBAL_GAIN, 0x02, 0x00, Math.round(gainToWrite)]
 }
 // urutan komit (ikut urutan aplikasi WalkPlay): tiga paket + flash
@@ -161,7 +165,7 @@ export function ktmBandPackets(gReg, qReg, f, compensate2X) {
   ]
 }
 export function ktmPregainPacket(preamp) {
-  let pv = Math.round(preamp || 0)
+  let pv = Math.round(safePreamp(preamp))
   if (pv < 0) pv = pv & 0xff
   return [0x66, 0, 0, 0, KTM.WRITE, 0, pv, 0, 0, 0]
 }
@@ -185,7 +189,7 @@ export function moondropFilterPacket(i, f) {
 }
 export const moondropCoeffPacket = (i) => [MD.WRITE, MD.COEFF_TO_REG, i, 0x00, 0xff, 0xff, 0xff]
 export function moondropPregainPacket(preamp) {
-  const pv = Math.round((preamp || 0) * 256)
+  const pv = Math.round(safePreamp(preamp) * 256)
   const enc = pv < 0 ? pv + 0x10000 : pv
   return [MD.WRITE, MD.PRE_GAIN, 0x00, enc & 0xff, (enc >> 8) & 0xff]
 }
