@@ -297,6 +297,67 @@ await ev(`document.querySelector('.guide-close').click()`)
 await sleep(300)
 ok('guide stays closed', await ev(`!document.querySelector('.guide') && localStorage.getItem('guideClosed') === 'true'`))
 
+// ── I6. regressions: pre-amp override, profile for another curve, saved sim, dongle skip-if-same + pre-amp wording ──
+const flat = [[20, 0], [100, 0], [1000, 0], [5000, 0], [10000, 0], [20000, 0]]
+const flatCurve = (name, rig = 'custom') => ({ id: 'c' + name, name, rig, points: flat, channels: {}, channelMode: 'avg', color: '#4fc3f7', hidden: false, pinned: false, dash: 'solid', weight: 2.2, eqFilters: [], preamp: 0 })
+const pk = (gain) => ({ type: 'PK', freq: 1000, gain, q: 1, enabled: true })
+const seed = async (curves, eqFor, extra = {}) => {
+  const items = { session: { curves, eq: [], eqPreamp: 0, eqFor }, ...extra }
+  await ev(`localStorage.clear(); for (const [k, v] of ${JSON.stringify(Object.entries(items))}) localStorage.setItem(k, JSON.stringify(v)); 1`)
+  await reload()
+}
+const setNum = async (label, v) => { await ev(`(() => { const el = document.querySelector('input[aria-label="${label}"]'); el.focus(); window.__setInput(el, '${v}'); el.blur() })()`); await sleep(400) }
+const clickModel = async (text) => { await ev(`[...document.querySelectorAll('button.model-btn')].find((b) => b.textContent.includes('${text}')).click()`); await sleep(600) }
+const applyTo = () => ev(`document.querySelector('#panel-eq label.field-label select').value`)
+const preampBox = () => ev(`document.querySelector('input[aria-label="Pre-amp (dB)"]').value`)
+const storedGains = async () => { await sleep(1200); return JSON.parse(await ev(`localStorage.getItem('session')`)).curves.map((c) => c.name + '=' + (c.eqFilters || []).map((f) => f.gain).join(',')).join(' ') }
+
+await seed([flatCurve('A')], 'A', { eqPresets: { A: [{ name: 'Big', filters: [pk(8)], preamp: -8 }] } })
+await tab('eq'); await setNum('Pre-amp (dB)', -1)
+await tab('extra'); await clickModel('Big')
+await tab('eq'); await setNum('Filter 1 gain (dB)', 8.5)
+ok('loading a preset drops the manual pre-amp override', Number(await preampBox()) <= -8.5, await preampBox())
+
+await seed([flatCurve('A'), flatCurve('B')], 'A', { profiles: [{ id: 'p1', name: 'ForB', match: '', curveName: 'B', filters: [pk(6)], preamp: -6 }] })
+await tab('extra'); await clickModel('ForB')
+await tab('eq')
+ok('a profile for another curve moves "Apply EQ to" with it', (await applyTo()) === 'B', await applyTo())
+await setNum('Filter 1 gain (dB)', 3)
+let gains = await storedGains()
+ok('editing that profile does not write into the other curve', gains === 'A= B=3', gains)
+await ev(`window.__btn('↶').click()`); await ev(`window.__btn('↶').click()`); await sleep(300)
+gains = await storedGains()
+ok('undo restores the other curve and goes back to the first', gains === 'A= B=' && (await applyTo()) === 'A', gains + ' | ' + (await applyTo()))
+await ev(`window.__btn('↷').click()`); await ev(`window.__btn('↷').click()`); await sleep(300)
+gains = await storedGains()
+ok('redo brings both steps back', gains === 'A= B=3' && (await applyTo()) === 'B', gains + ' | ' + (await applyTo()))
+await ev(`window.__btn('↶').click()`); await ev(`window.__btn('↶').click()`); await sleep(300)
+gains = await storedGains()
+ok('undo after redo is still correct', gains === 'A= B=' && (await applyTo()) === 'A', gains + ' | ' + (await applyTo()))
+
+await seed([flatCurve('XO: a sub + b', 'sim')], 'XO: a sub + b')
+await tab('tools'); await ev(`window.__btn('Save sim curve').click()`); await sleep(400)
+await ev(`window.__setInput(document.querySelector('.modal-box input'), 'Mine')`); await sleep(200)
+await ev(`document.querySelector('.modal-box button.primary').click()`); await sleep(500)
+await tab('eq')
+ok('saving a sim keeps the EQ attached to the renamed curve', (await applyTo()) === 'Mine', await applyTo())
+
+await seed([flatCurve('A')], 'A', { profiles: [{ id: 'p2', name: 'Dongle', match: '', curveName: 'A', filters: [pk(3)], preamp: -3, pushToDevice: true }] })
+await ev(`window.confirm = () => true; window.__writes = 0; const slots = {};
+const fake = { vendorId: 0x3302, productId: 0x43cc, productName: 'FAKE DSP', open: async () => {}, close: async () => {}, addEventListener () {}, removeEventListener () {},
+  sendReport: async (id, d) => { const p = [...d]; if (p[1] !== 9) return; if (p[0] === 1) { window.__writes++; slots[p[4]] = p; return }
+    const r = slots[p[4]] || Object.assign(new Array(37).fill(0), { 0: 128, 1: 9, 4: p[4] });
+    setTimeout(() => fake.oninputreport && fake.oninputreport({ data: new DataView(new Uint8Array(r).buffer) }), 5) } };
+navigator.hid.requestDevice = async () => [fake]; 1`)
+await tab('device'); await ev(`window.__btn('Connect USB (HID)').click()`); await sleep(600)
+const hint = await ev(`document.querySelector('#panel-device').innerText`)
+ok('dongle panel says the pre-amp is not sent to this dongle', /pre-amp[^\n]*not sent/i.test(hint) && !/filters \+ pre-amp/.test(hint), (hint.match(/Push writes[^\n]*/) || [''])[0])
+await tab('extra'); await clickModel('Dongle'); await sleep(6000)
+const first = await ev(`window.__writes`)
+await clickModel('Dongle'); await sleep(6000)
+const second = (await ev(`window.__writes`)) - first
+ok('a profile is not rewritten to a dongle that already holds it', first > 0 && second === 0, `first=${first} second=${second}`)
+
 // ── J. final: no new errors ──
 ok('no NEW CSP violations after interaction', cspErrs().length === cspBaseline0 + 1, JSON.stringify(cspErrs().map((e) => e.params.entry?.text || '')).slice(0, 300))
 ok('no uncaught exceptions after interaction', excs().length === 0, JSON.stringify(excs().map((e) => e.params.exceptionDetails.text + ' ' + (e.params.exceptionDetails.exception?.description || '')).slice(0, 3)).slice(0, 600))

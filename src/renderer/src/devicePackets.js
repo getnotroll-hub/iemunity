@@ -212,12 +212,14 @@ export const fosiApplyPacket = (slotId, i) => [0x77, 0x8e, slotId, i, ...new Arr
 export const fosiCommitPacket = (slotId) => [0x77, 0x92, slotId, 0, 0]
 
 // ── JDS Labs Element IV (serial, teks) ──
-export function jdsCommand(active, preamp) {
+// `maxFilters`: band selebihnya ditulis neutral — peranti mengekalkan band yang tak ditulis (sama seperti WalkPlay).
+// Pre-gain sentiasa dihantar, termasuk 0, supaya nilai lama tidak kekal.
+export function jdsCommand(active, preamp, maxFilters = 0) {
   let cmd = ''
-  for (let i = 0; i < active.length; i++) {
-    const f = active[i]
+  for (let i = 0; i < Math.max(active.length, maxFilters); i++) {
+    const f = active[i] || NEUTRAL_FILTER
     cmd += `SET PEQ ${i} ${f.type} ${f.freq.toFixed(1)} ${f.gain.toFixed(1)} ${f.q.toFixed(3)}\n`
   }
-  if (preamp) cmd += `SET PREGAIN ${preamp.toFixed(1)}\n`
+  cmd += `SET PREGAIN ${(preamp || 0).toFixed(1)}\n`
   return cmd
 }

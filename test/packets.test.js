@@ -148,10 +148,12 @@ describe('Fosi packets', () => {
 })
 
 describe('JDS Labs command text', () => {
+  it('overwrites unused bands with a neutral filter and always sends the pre-gain, so nothing old stays active', () => {
+    expect(jdsCommand([PK(100, 3, 1.414)], 0, 3)).toBe('SET PEQ 0 PK 100.0 3.0 1.414\nSET PEQ 1 PK 1000.0 0.0 1.000\nSET PEQ 2 PK 1000.0 0.0 1.000\nSET PREGAIN 0.0\n')
+  })
   it('formats filters and the pre-gain line', () => {
     expect(jdsCommand([PK(100, 3, 1.414)], -2)).toBe('SET PEQ 0 PK 100.0 3.0 1.414\nSET PREGAIN -2.0\n')
-    expect(jdsCommand([PK(100, 3, 1.414), PK(2500, -1.25, 2, 'HSQ')], 0)).toBe('SET PEQ 0 PK 100.0 3.0 1.414\nSET PEQ 1 HSQ 2500.0 -1.3 2.000\n')
-    expect(jdsCommand([], 0)).toBe('')
+    expect(jdsCommand([PK(100, 3, 1.414), PK(2500, -1.25, 2, 'HSQ')], 0)).toBe('SET PEQ 0 PK 100.0 3.0 1.414\nSET PEQ 1 HSQ 2500.0 -1.3 2.000\nSET PREGAIN 0.0\n')
   })
 })
 
