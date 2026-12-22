@@ -12,7 +12,7 @@ export function normalizeProfile(p) {
   const filters = Array.isArray(p.filters)
     ? p.filters
         .filter((f) => f && Number.isFinite(+f.freq) && +f.freq > 0)
-        .map((f) => ({ type: f.type || 'PK', freq: +f.freq, gain: +f.gain || 0, q: +f.q > 0 ? +f.q : 1.41, enabled: f.enabled !== false, ...(f.ch === 'L' || f.ch === 'R' ? { ch: f.ch } : {}) }))
+        .map((f) => ({ type: f.type || 'PK', freq: +f.freq, gain: +f.gain || 0, q: +f.q > 0 ? +f.q : 1.41, enabled: f.enabled !== false, ...(f.ch === 'L' || f.ch === 'R' ? { ch: f.ch } : {}), ...(f.by === 'match' || f.by === 'hearing' ? { by: f.by } : {}) }))
     : []
   return {
     id: typeof p.id === 'string' && p.id ? p.id : newProfileId(),

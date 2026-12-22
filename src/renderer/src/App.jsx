@@ -19,6 +19,7 @@ import { makeBackup, parseBackup, backupFileName } from './deviceBackup'
 import { usePersisted } from './hooks/usePersisted'
 import { parseData, cleanCurves, cleanView, mergeChannels, sameCurve, uniqueCurveName } from './data'
 import { sanitizeFilters } from './eqImport'
+import { replaceTagged } from './channelMatch'
 import { filterChainDb, sideOf, calcPreamp, interpolate, TARGET_CTRL_FREQS, denseFromControlPoints, eqToEqualizerApo } from './dsp'
 import { makeT, installDomTranslator, HTML_LANG, LANGS } from './i18n'
 import { buildReport } from './report'
@@ -42,7 +43,7 @@ const COLORS = ['#4fc3f7', '#ffb74d', '#81c784', '#f06292', '#9575cd', '#4db6ac'
 const nextColor = (cs) => COLORS.find((c) => !cs.some((x) => x.color === c)) || COLORS[cs.length % COLORS.length]
 
 // kunci localStorage yang disandarkan; nilai teks biasa (bukan JSON) disenaraikan berasingan
-const LIBRARY_KEYS = ['favs', 'recents', 'eqPresets', 'customTargets', 'collection', 'hearingProfile', 'savedSims', 'workspaces', 'profiles', 'rigComp', 'autoSwitch', 'deviceAutoBackup', 'blindHistory', 'theme', 'accent', 'lang', 'sidebarWidth']
+const LIBRARY_KEYS = ['favs', 'recents', 'eqPresets', 'customTargets', 'collection', 'hearingProfile', 'hearingEars', 'savedSims', 'workspaces', 'profiles', 'rigComp', 'autoSwitch', 'deviceAutoBackup', 'blindHistory', 'theme', 'accent', 'lang', 'sidebarWidth']
 const PLAIN_KEYS = ['theme', 'accent', 'lang', 'sidebarWidth']
 
 // nama paparan unik + nama asal (untuk muat semula daripada pangkalan data)
@@ -1018,7 +1019,13 @@ export default function App() {
     rankTarget, baseTargetPoints: target?.points, selectedTarget, collection: lib.collection, favorites: lib.favorites, blind, setBlind, setActiveTab, setMaskNames,
     onCrossoverResult, saveSim, savedSims: lib.savedSims, loadSim, deleteSim: lib.deleteSim,
     hearingProfile: lib.hearingProfile,
-    onHearingSave: (p) => { lib.setHearingProfile(p); setStatus('Hearing profile saved') }
+    onHearingSave: (p) => { lib.setHearingProfile(p); setStatus('Hearing profile saved') },
+    hearingEars: lib.hearingEars, setHearingEars: lib.setHearingEars,
+    onHearingBalance: (next) => {
+      const all = replaceTagged(eqFilters, 'hearing', next)
+      onFiltersChange(all, calcPreamp(all))
+      setStatus(next.length ? `Added ${next.length} hearing balance filters` : 'Hearing balance filters removed')
+    }
   }
 
   return (

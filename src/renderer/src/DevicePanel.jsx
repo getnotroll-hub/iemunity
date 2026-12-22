@@ -4,7 +4,8 @@ import { warn, getLog } from './log'
 import { buildDeviceReport, ISSUES_URL } from './deviceReport'
 import Card from './components/Card'
 import { calcPreamp, hasChannelFilters } from './dsp'
-import { HANDLER_CAPS, canVerifyPush, balanceLabel, sendsPreamp } from './deviceStatus'
+import { HANDLER_CAPS, canVerifyPush, balanceLabel, sendsPreamp, canOfferPreamp, pregainToSend } from './deviceStatus'
+import { usePersisted } from './hooks/usePersisted'
 import { makeBackup } from './deviceBackup'
 import {
   FIIO, fiioParseGain, NUM_TO_TYPE, WP, WP_NUM_TYPE, KTM, MD,
@@ -256,6 +257,10 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
     }
   }
   const responseWaiter = useRef(null)
+  // Pilihan eksperimen: tulis pre-amp ke dongle yang tidak diketahui mengurusnya sendiri (mati secara lalai).
+  const [sendPre, setSendPre] = usePersisted('devicePregain', false)
+  // pre-amp terakhir yang berjaya ditulis; tak boleh dibaca semula, jadi "dongle sudah ada EQ ini" bergantung padanya
+  const lastPregainRef = useRef({ device: null, value: null })
   // Hasil Pull terakhir. `captureOnly` = baca tanpa mengubah penyunting (dipakai untuk sandaran sebelum Push).
   const lastPulledRef = useRef(null)
   const captureOnlyRef = useRef(false)
@@ -594,11 +599,13 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       const want = filters.filter((f) => f.enabled !== false).slice(0, d.constraints?.maxFilters ?? 10)
       const canRead = !d.serial && !!(HANDLER_CAPS[d.handler] || {}).pull
       let backedUp = false
+      const pregain = pregainToSend(d.handler, d.modelConfig, preamp, sendPre)
+      const pregainSame = pregain === null || (lastPregainRef.current.device === d.rawDevice && lastPregainRef.current.value === pregain)
       if (canRead && (autoBackup || opts.skipIfSame)) {
         setStatus('Reading the dongle’s current EQ…')
         const current = await pullForBackup()
         // verifyReadback mengabaikan band kosong (gandaan 0) yang dipulangkan peranti selain filter kita
-        if (opts.skipIfSame && current && !verifyReadback(want, current).length) {
+        if (opts.skipIfSame && current && pregainSame && !verifyReadback(want, current).length) {
           const msg = 'The dongle already holds this EQ — nothing to push'
           setStatus(msg)
           if (opts.automatic && onNotify) onNotify(msg)
@@ -650,6 +657,7 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
         setStatus(`Pushed ${want.length} filters to ${d.model} — not read back to verify${backedUp ? ' — previous dongle EQ backed up' : ''}`)
       }
       if (opts.automatic && onNotify) onNotify(ok ? `Dongle updated: ${want.length} filters pushed to ${d.model}${backedUp ? ' (previous EQ backed up)' : ''}` : 'Pushing the profile to the dongle failed — see the Device tab')
+      if (ok && pregain !== null) lastPregainRef.current = { device: d.rawDevice, value: pregain }
       if (ok && onPushed) {
         // apa yang SEBENARNYA dihantar: filter aktif dipotong kepada had peranti — dipakai untuk status sinkron
         onPushed({ model: d.model, filters: filters.filter((f) => f.enabled !== false).slice(0, d.constraints?.maxFilters ?? 10), preamp: preamp || 0 })
@@ -750,8 +758,9 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
         await sleep(30)
       }
 
-      if (mc.deviceHandlesPregain === false) {
-        await sendReport(device, KTM.REPORT_ID, ktmPregainPacket(preamp))
+      const pregain = pregainToSend(d.handler, mc, preamp, sendPre)
+      if (pregain !== null) {
+        await sendReport(device, KTM.REPORT_ID, ktmPregainPacket(pregain))
       }
 
       await sendReport(device, KTM.REPORT_ID, KTM_COMMIT_PACKET)
@@ -818,8 +827,9 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
         await sleep(20)
       }
 
-      if (mc.deviceHandlesPregain === false) {
-        await sendReport(device, WP.REPORT_ID, moondropPregainPacket(preamp))
+      const pregain = pregainToSend(d.handler, mc, preamp, sendPre)
+      if (pregain !== null) {
+        await sendReport(device, WP.REPORT_ID, moondropPregainPacket(pregain))
         await sleep(50)
       }
 
@@ -944,8 +954,9 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
       await sleep(100)
 
       // preamp via global gain register (only if device doesn't handle pregain itself)
-      if (mc.deviceHandlesPregain === false) {
-        await sendReport(device, WP.REPORT_ID, walkplayGainPacket(preamp, mc.globalGainBuffer ?? null))
+      const pregain = pregainToSend(d.handler, mc, preamp, sendPre)
+      if (pregain !== null) {
+        await sendReport(device, WP.REPORT_ID, walkplayGainPacket(pregain, mc.globalGainBuffer ?? null))
         await sleep(50)
       }
 
@@ -1076,9 +1087,18 @@ export default function DevicePanel({ filters, preamp, onFiltersFromDevice, onCo
             <button className="primary" disabled={busy} onClick={push}>{busy ? '…' : '⬆ Push to device'}</button>
             <button disabled={busy} onClick={pullLocked}>⬇ Pull from device</button>
           </div>
-          <p className="hint">Push writes {Math.min(filters.filter((f) => f.enabled !== false).length, connected.constraints?.maxFilters ?? 10)} filters{sendsPreamp(devRef.current?.handler, devRef.current?.modelConfig)
+          <p className="hint">Push writes {Math.min(filters.filter((f) => f.enabled !== false).length, connected.constraints?.maxFilters ?? 10)} filters{sendsPreamp(devRef.current?.handler, devRef.current?.modelConfig, sendPre)
               ? ` + pre-amp ${(preamp || 0).toFixed(1)} dB to the device DSP.`
               : ` to the device DSP. The pre-amp (${(preamp || 0).toFixed(1)} dB) is not sent to this dongle — if it distorts, lower the volume.`}</p>
+
+          {canOfferPreamp(devRef.current?.handler, devRef.current?.modelConfig) && (
+            <>
+              <label className="chk">
+                <input type="checkbox" checked={sendPre} onChange={(e) => setSendPre(e.target.checked)} /> Also send the pre-amp (experimental)
+              </label>
+              <p className="hint">Not tested on real hardware. It replaces the dongle’s global gain, which is not part of the backup — 0 dB resets it. Start at low volume.</p>
+            </>
+          )}
 
           <div className="row">
             <button onClick={copyReport} title="Copies device details and recent messages, so a problem or a success can be reported">📋 Copy dongle report</button>

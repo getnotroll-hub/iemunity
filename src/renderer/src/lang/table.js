@@ -4,6 +4,17 @@
 // Susunan: [en, ms, id, zh]
 export const ROWS = [
   // ── shell / tab ──
+  ['⚖ Match left / right', '⚖ Samakan kiri / kanan', '⚖ Samakan kiri / kanan', '⚖ 匹配左右声道'],
+  ['Adds separate left and right filters so both sides of this measurement sound the same', 'Menambah penapis kiri dan kanan berasingan supaya kedua-dua belah ukuran ini berbunyi sama', 'Menambah filter kiri dan kanan terpisah agar kedua sisi pengukuran ini terdengar sama', '添加独立的左右声道滤波器，使该测量的两侧听感一致'],
+  ['Left / right filters work with Equalizer APO and audition here; a dongle cannot hold them.', 'Penapis kiri / kanan berfungsi dengan Equalizer APO dan audisi di sini; dongle tidak boleh menyimpannya.', 'Filter kiri / kanan berfungsi dengan Equalizer APO dan audisi di sini; dongle tidak bisa menyimpannya.', '左右声道滤波器可用于 Equalizer APO 和此处试听；小尾巴无法保存。'],
+  ['Both ears', 'Kedua-dua telinga', 'Kedua telinga', '双耳'],
+  ['Left ear', 'Telinga kiri', 'Telinga kiri', '左耳'],
+  ['Right ear', 'Telinga kanan', 'Telinga kanan', '右耳'],
+  ['Mark this level for this ear', 'Tandakan aras ini untuk telinga ini', 'Tandai level ini untuk telinga ini', '为该耳记录此音量'],
+  ['Clear ear results', 'Kosongkan keputusan telinga', 'Hapus hasil telinga', '清除单耳结果'],
+  ['⚖ Apply L/R balance EQ', '⚖ Guna EQ imbangan L/R', '⚖ Terapkan EQ keseimbangan L/R', '⚖ 应用左右平衡 EQ'],
+  ['Also send the pre-amp (experimental)', 'Hantar pre-amp juga (eksperimen)', 'Kirim pre-amp juga (eksperimental)', '同时发送前置增益（实验性）'],
+  ['Not tested on real hardware. It replaces the dongle’s global gain, which is not part of the backup — 0 dB resets it. Start at low volume.', 'Belum diuji pada perkakasan sebenar. Ia menggantikan gandaan global dongle, yang tidak termasuk dalam sandaran — 0 dB menetapkannya semula. Mula pada kelantangan rendah.', 'Belum diuji pada perangkat asli. Ini mengganti gain global dongle, yang tidak termasuk dalam cadangan — 0 dB mengatur ulang. Mulai dengan volume rendah.', '未经真实硬件测试。它会覆盖小尾巴的全局增益（备份中不包含）——0 dB 即复位。请从低音量开始。'],
   ['Copy EQ card', 'Salin kad EQ', 'Salin kartu EQ', '复制 EQ 卡片'],
   ['Card', 'Kad', 'Kartu', '卡片'],
   ['Copy a shareable EQ card to the clipboard', 'Salin kad EQ untuk dikongsi ke papan keratan', 'Salin kartu EQ untuk dibagikan ke papan klip', '复制可分享的 EQ 卡片到剪贴板'],

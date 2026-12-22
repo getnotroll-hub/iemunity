@@ -14,6 +14,7 @@ export function useLibrary() {
   const [customTargets, setCustomTargets] = usePersisted('customTargets', {})
   const [collection, setCollection] = usePersisted('collection', [])
   const [hearingProfile, setHearingProfile] = usePersisted('hearingProfile', null)
+  const [hearingEars, setHearingEars] = usePersisted('hearingEars', {})
   const [savedSims, setSavedSims] = usePersisted('savedSims', [])
   const [workspaces, setWorkspaces] = usePersisted('workspaces', {})
   const [profiles, setProfiles] = usePersisted('profiles', [], normalizeProfiles)
@@ -61,8 +62,8 @@ export function useLibrary() {
   const deleteProfile = (id) => setProfiles((ps) => ps.filter((p) => p.id !== id))
 
   return {
-    favorites, recents, eqPresets, customTargets, collection, hearingProfile, savedSims, workspaces, profiles, rigComp, autoSwitch,
-    setHearingProfile, setRigComp, setAutoSwitch,
+    favorites, recents, eqPresets, customTargets, collection, hearingProfile, hearingEars, savedSims, workspaces, profiles, rigComp, autoSwitch,
+    setHearingProfile, setHearingEars, setRigComp, setAutoSwitch,
     isFav, toggleFav, trackRecent, toggleCollection, updateCollectionItem,
     putCustomTarget, deleteCustomTarget, putEqPreset, deleteEqPreset, putSim, deleteSim, putWorkspace, deleteWorkspace,
     addProfile, updateProfile, deleteProfile

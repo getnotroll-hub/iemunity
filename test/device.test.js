@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import { HID_DEVICE_CONFIG, SERIAL_DEVICE_CONFIG, PEQ_CONSTRAINTS, matchHidDevice, resolveConstraints } from '../src/renderer/src/deviceConfig'
-import { HANDLER_CAPS, deviceRows, sendsPreamp } from '../src/renderer/src/deviceStatus'
+import { HANDLER_CAPS, deviceRows, sendsPreamp, pregainToSend, canOfferPreamp } from '../src/renderer/src/deviceStatus'
 
 const panel = fs.readFileSync(new URL('../src/renderer/src/DevicePanel.jsx', import.meta.url), 'utf8')
 
@@ -69,5 +69,23 @@ describe('which pushes include the pre-amp', () => {
       expect(sendsPreamp(h, { deviceHandlesPregain: true })).toBe(false)
       expect(sendsPreamp(h, { deviceHandlesPregain: false })).toBe(true)
     }
+  })
+})
+
+describe('optional pre-amp for dongles that are not known to manage it', () => {
+  it('is sent only when the user turns it on, never raises volume, and rounds down on whole-dB registers', () => {
+    expect(pregainToSend('walkplay', {}, -5.4, false)).toBeNull()
+    expect(pregainToSend('walkplay', {}, -5.4, true)).toBe(-6)
+    expect(pregainToSend('ktmicro', {}, -5.4, true)).toBe(-6)
+    expect(pregainToSend('moondrop', {}, -5.4, true)).toBe(-5.4)
+    expect(pregainToSend('walkplay', {}, 3, true)).toBe(0)
+  })
+  it('is never offered for a dongle that manages its own, or for other protocols', () => {
+    expect(canOfferPreamp('walkplay', { deviceHandlesPregain: true })).toBe(false)
+    expect(canOfferPreamp('fosi', {})).toBe(false)
+    expect(canOfferPreamp('fiio', {})).toBe(false)
+    expect(canOfferPreamp('moondrop', {})).toBe(true)
+    expect(pregainToSend('walkplay', { deviceHandlesPregain: true }, -5, true)).toBeNull()
+    expect(sendsPreamp('walkplay', {}, true)).toBe(true)
   })
 })

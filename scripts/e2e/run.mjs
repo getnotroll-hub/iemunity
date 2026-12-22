@@ -358,6 +358,51 @@ await clickModel('Dongle'); await sleep(6000)
 const second = (await ev(`window.__writes`)) - first
 ok('a profile is not rewritten to a dongle that already holds it', first > 0 && second === 0, `first=${first} second=${second}`)
 
+// ── I7. left/right matching, AutoEQ high cut, per-ear hearing balance, optional dongle pre-amp ──
+const dense = (fn) => Array.from({ length: 200 }, (_, i) => { const f = 20 * Math.pow(1000, i / 199); return [f, fn(f)] })
+const hump = (f) => 6 * Math.exp(-Math.pow(Math.log(f / 3000) / 0.3, 2))
+const stereo = { ...flatCurve('S'), points: dense((f) => hump(f) / 2), channels: { L: dense(hump), R: dense(() => 0) } }
+const sessionEq = async () => { await sleep(1200); return JSON.parse(await ev(`localStorage.getItem('session')`)).eq }
+const slide = async (label, v) => { await ev(`window.__setInput(document.querySelector('input[aria-label="${label}"]'), '${v}')`); await sleep(200) }
+
+await seed([stereo], 'S')
+await tab('eq'); await ev(`window.__btn('Match left / right').click()`); await sleep(500)
+let eq = await sessionEq()
+ok('match left / right adds per-ear filters', eq.some((f) => f.ch === 'L' && f.gain < 0) && eq.some((f) => f.ch === 'R' && f.gain > 0) && eq.every((f) => f.by === 'match'), JSON.stringify(eq.map((f) => [f.ch, f.gain])))
+const nMatch = eq.length
+await ev(`window.__btn('Match left / right').click()`); await sleep(500)
+ok('matching again replaces instead of stacking', (await sessionEq()).length === nMatch)
+await slide('AutoEQ high cut', 4000)
+ok('AutoEQ high cut slider is shown', /High cut 4000 Hz/.test(await ev(`document.querySelector('#panel-eq').innerText`)))
+
+await tab('tools')
+const pickEar = (v) => ev(`window.__setInput(document.querySelector('select[aria-label="Ear to test"]'), '${v}')`)
+const markAt = async (level) => { await ev(`(() => { const r = [...document.querySelectorAll('.hearing input[type=range]')]; window.__setInput(r[0], '1000'); window.__setInput(r[1], '${level}') })()`); await sleep(200); await ev(`window.__btn('Mark this level for this ear').click()`); await sleep(300) }
+await pickEar('L'); await sleep(200); await markAt(-30)
+await pickEar('R'); await sleep(200); await markAt(-50)
+await ev(`window.__btn('Apply L/R balance EQ').click()`); await sleep(500)
+eq = await sessionEq()
+const hear = eq.filter((f) => f.by === 'hearing')
+ok('hearing balance cuts only the more sensitive ear and keeps the match filters', hear.length === 1 && hear[0].ch === 'R' && hear[0].gain === -6 && eq.filter((f) => f.by === 'match').length === nMatch, JSON.stringify(eq.map((f) => [f.by, f.ch, f.gain])))
+
+await seed([flatCurve('A')], 'A', { profiles: [{ id: 'p3', name: 'Gain', match: '', curveName: 'A', filters: [pk(3)], preamp: -3.4, pushToDevice: true }] })
+await ev(`window.confirm = () => true; window.__gains = []; window.__writes = 0; const slots = {};
+const fake = { vendorId: 0x3302, productId: 0x43cc, productName: 'FAKE DSP', open: async () => {}, close: async () => {}, addEventListener () {}, removeEventListener () {},
+  sendReport: async (id, d) => { const p = [...d]; if (p[0] === 1 && p[1] === 3) window.__gains.push(p[4]); if (p[1] !== 9) return; if (p[0] === 1) { window.__writes++; slots[p[4]] = p; return }
+    const r = slots[p[4]] || Object.assign(new Array(37).fill(0), { 0: 128, 1: 9, 4: p[4] });
+    setTimeout(() => fake.oninputreport && fake.oninputreport({ data: new DataView(new Uint8Array(r).buffer) }), 5) } };
+navigator.hid.requestDevice = async () => [fake]; 1`)
+await tab('device'); await ev(`window.__btn('Connect USB (HID)').click()`); await sleep(600)
+await tab('extra'); await clickModel('Gain'); await sleep(6000)
+ok('pre-amp is not written while the option is off', (await ev(`window.__gains.length`)) === 0)
+await tab('device'); await ev(`[...document.querySelectorAll('#panel-device label.chk')].find((l) => l.textContent.includes('send the pre-amp')).querySelector('input').click()`); await sleep(300)
+await tab('extra'); await clickModel('Gain'); await sleep(6000)
+const gainsSent = await ev(`JSON.stringify(window.__gains)`)
+ok('with the option on, the pre-amp is written rounded down (-4 dB)', gainsSent === '[252]', gainsSent)
+const w1 = await ev(`window.__writes`)
+await clickModel('Gain'); await sleep(6000)
+ok('and the same EQ and pre-amp are not rewritten', (await ev(`window.__writes`)) === w1 && (await ev(`window.__gains.length`)) === 1)
+
 // ── J. final: no new errors ──
 ok('no NEW CSP violations after interaction', cspErrs().length === cspBaseline0 + 1, JSON.stringify(cspErrs().map((e) => e.params.entry?.text || '')).slice(0, 300))
 ok('no uncaught exceptions after interaction', excs().length === 0, JSON.stringify(excs().map((e) => e.params.exceptionDetails.text + ' ' + (e.params.exceptionDetails.exception?.description || '')).slice(0, 3)).slice(0, 600))
