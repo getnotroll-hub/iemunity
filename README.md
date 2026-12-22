@@ -4,7 +4,7 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.8.3-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.8.4-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 **[⬇ Download for Windows](https://github.com/getnotroll-hub/iemunity/releases/latest)** · [Quick start](#-quick-start) · [Report your dongle](https://github.com/getnotroll-hub/iemunity/issues/new?template=dongle-report.yml)
 
@@ -27,6 +27,11 @@ Compare **12,000+ measurements** from the world's largest public databases, gene
 ---
 
 ## 🆕 What's new
+
+**1.8.4**
+- **Fixed: manual pre-amp** — loading a preset or workspace no longer lets an old manual pre-amp come back on the next edit (which could cause clipping)
+- **Fixed: profiles and sims** — a profile saved for another curve no longer writes into the current one, and saving a crossover sim keeps its EQ
+- **Fixed: dongles** — automatic profile push skips a dongle that already holds the EQ; JDS Labs gets its unused bands cleared; the Device tab says when the pre-amp is not sent
 
 **1.8.3**
 - **oratory1990 IEMs** are now 711-class: they appear in *Rank vs target* and get a preference rating (saved favourites of these may need adding again)
