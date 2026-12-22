@@ -4,7 +4,7 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.8.4-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.9.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 **[⬇ Download for Windows](https://github.com/getnotroll-hub/iemunity/releases/latest)** · [Quick start](#-quick-start) · [Report your dongle](https://github.com/getnotroll-hub/iemunity/issues/new?template=dongle-report.yml)
 
@@ -27,6 +27,12 @@ Compare **12,000+ measurements** from the world's largest public databases, gene
 ---
 
 ## 🆕 What's new
+
+**1.9.0**
+- **Match left / right** — one click adds per-ear filters that even out the two sides of a measurement
+- **Per-ear hearing test** — test each ear and apply a left / right balance that only turns the more sensitive ear down (not a medical test)
+- **AutoEQ high cut** — choose the highest frequency AutoEQ may touch
+- **Optional pre-amp for WalkPlay / Moondrop / KT Micro dongles** — experimental, off by default, not tested on real hardware
 
 **1.8.4**
 - **Fixed: manual pre-amp** — loading a preset or workspace no longer lets an old manual pre-amp come back on the next edit (which could cause clipping)
@@ -142,6 +148,7 @@ Full notes for every version are on the [Releases](https://github.com/getnotroll
 - **Hearing-aware AutoEQ** — weight EQ effort by your hearing test results
 - Filter types: PK, low/high shelf, **low-pass, high-pass, notch**
 - Interactive EQ nodes — drag on the graph, or focus one and use the arrow keys (Shift = bigger steps, Delete removes)
+- **Match left / right** — one click adds per-ear filters that even out the two sides of a measurement
 - **Undo / redo** (`Ctrl+Z` / `Ctrl+Y`) for every EQ edit
 - Pre-amp: auto-calculated or manual, with a **headroom table** and **clipping prediction** for a loaded audio track
 - **Audition engine** that matches the graph (AudioWorklet), with live updates while you edit — pink noise, tones, sweeps, audio files
@@ -173,7 +180,7 @@ Device extras: DAC filter selection, gain mode, work mode, mic gain, L/R balance
 ### 🛠 Tools
 - **Export for your player** — one click writes AutoEQ/Poweramp/Neutron, Wavelet/JamesDSP (GraphicEQ), Equalizer APO/Peace, squig.link and JSON files into a folder
 - **Crossover simulator** — blend sub-bass from one IEM with another's tuning
-- **Hearing test** — find your thresholds, save profile for EQ weighting
+- **Hearing test** — find your thresholds, save profile for EQ weighting; test each ear and apply a left / right balance (not a medical test)
 - **Amp power calculator** — with IEM spec lookup for popular models
 - Unit variance compare — see how much units of the same IEM differ
 
