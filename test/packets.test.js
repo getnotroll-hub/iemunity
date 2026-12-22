@@ -181,3 +181,14 @@ describe('read-back verification of a Push', () => {
     expect(p[7 + 3]).toBe(0x40) // b0 = 1.0 (identity)
   })
 })
+
+describe('pre-amp limits', () => {
+  it('never lets an extreme or broken value wrap around into a boost', () => {
+    expect(walkplayGainPacket(-200, null).at(-1)).toBe(-30)
+    expect(walkplayGainPacket(NaN, null).at(-1)).toBe(0)
+    expect(walkplayGainPacket(500, null).at(-1)).toBe(10)
+    expect(ktmPregainPacket(-200)[6]).toBe(256 - 30)
+    expect(moondropPregainPacket(-200).slice(-2)).toEqual(moondropPregainPacket(-30).slice(-2))
+    expect(fiioGlobalGainPacket(12, -9999)).toEqual(fiioGlobalGainPacket(12, -30))
+  })
+})
