@@ -217,7 +217,7 @@ export function autoEQ(measurement, target, opts = {}) {
     allowHS = true
   } = opts
   const normF = opts.normFreq || 1000
-  const offset = interp(measurement, normF) - interp(target, normF)
+  const offset = opts.offset ?? interp(measurement, normF) - interp(target, normF)
   const resid = measurement.map(([f, v]) => [f, v - offset - interp(target, f)])
   const filters = []
   // Q grid dikawal: max 5 untuk treble (Q=8 terlalu tajam/harsh), mids boleh sampai 6

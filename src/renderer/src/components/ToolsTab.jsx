@@ -86,7 +86,7 @@ export default function ToolsTab({ c }) {
       </Card>
 
       <Card title={t('Hearing Test')}>
-        <HearingTest onProfileSave={c.onHearingSave} />
+        <HearingTest onProfileSave={c.onHearingSave} ears={c.hearingEars} onEarsChange={c.setHearingEars} onBalance={c.onHearingBalance} />
         {c.hearingProfile && (
           <p className="hint">
             Hearing profile: {Object.entries(c.hearingProfile).map(([f, lv]) => `${f >= 1000 ? f / 1000 + 'k' : f}Hz:${['normal', 'mild', 'moderate', 'severe', 'N/A'][lv] || lv}`).join(' · ')}

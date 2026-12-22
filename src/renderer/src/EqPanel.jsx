@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react'
 import workletUrl from './eq-worklet.js?url'
 import Card from './components/Card'
 import { parseAnyEq } from './eqImport'
+import { matchChannelFilters, replaceTagged } from './channelMatch'
 import { rigClassOfTarget, autoEQ, calcPreamp, eqToText, graphicEqToText, signaturePoints, makePinkNoiseBuffer, eqPeakBoostDb, eqMeanDb, rigOffsetDb, eqCascadeCoeffs, GAINLESS_TYPES, SOUND_SIGNATURES, hasChannelFilters, channelOf } from './dsp'
 
 const MAX_LIVE = 16 // biquad pra-bina — tambah/buang filter semasa main tak perlu restart audio
@@ -223,6 +224,14 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
       }
       setAutoBusy(false)
     }, 30)
+  }
+
+  const matchLR = () => {
+    const ch = selectedCurve?.channels || {}
+    if (!ch.L || !ch.R) { setStatus('This curve has no separate left and right measurements'); return }
+    const nf = matchChannelFilters(ch.L, ch.R)
+    updateFilters(replaceTagged(filters, 'match', nf))
+    setStatus(nf.length ? `Added ${nf.length} left / right matching filters` : 'Left and right already match closely — no filters needed')
   }
 
   const exportEq = async () => {
@@ -572,6 +581,9 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
         <label>Low cut {autoOpts.freqMin} Hz
           <input type="range" min="40" max="500" value={autoOpts.freqMin} onChange={(e) => setAutoOpts({ ...autoOpts, freqMin: +e.target.value })} />
         </label>
+        <label>High cut {autoOpts.freqMax} Hz
+          <input type="range" min="2000" max="20000" step="500" aria-label="AutoEQ high cut" value={autoOpts.freqMax} onChange={(e) => setAutoOpts({ ...autoOpts, freqMax: +e.target.value })} />
+        </label>
         <label>Max gain ±{autoOpts.gainMax} dB
           <input type="range" min="3" max="15" value={autoOpts.gainMax} onChange={(e) => setAutoOpts({ ...autoOpts, gainMax: +e.target.value })} />
         </label>
@@ -579,6 +591,11 @@ export default function EqPanel({ selectedCurve, onFiltersChange, onSelectCurve,
           <input type="range" min="3" max="12" value={autoOpts.maxFilters} onChange={(e) => setAutoOpts({ ...autoOpts, maxFilters: +e.target.value })} />
         </label>
       </div>
+
+      <div className="row">
+        <button onClick={matchLR} disabled={!selectedCurve?.channels?.L || !selectedCurve?.channels?.R} title="Adds separate left and right filters so both sides of this measurement sound the same">⚖ Match left / right</button>
+      </div>
+      <p className="hint">Left / right filters work with Equalizer APO and audition here; a dongle cannot hold them.</p>
 
       {deviceConstraints && (
         <label className="chk" style={{ marginTop: 6 }} title="AutoEQ stays within the connected device's band count, gain range and filter types">

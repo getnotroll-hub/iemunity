@@ -2,6 +2,7 @@ import React, { useState, useRef, useCallback } from 'react'
 import { graphicEqToText, eqToAutoEqParametric, eqToSquigParametric, eqToEqualizerApo, hasChannelFilters } from './dsp'
 import { parseAnyEq } from './eqImport'
 import { buildFirTaps, encodeWavFloat32, firConfigLine, FIR_RATE } from './firExport'
+import { hearingBalanceFilters } from './channelMatch'
 
 const NO_CHANNELS = 'This format cannot hold separate left and right filters — export for Equalizer APO, or set the filters to L+R'
 
@@ -268,7 +269,9 @@ export function CrossoverSim({ curves, onResult }) {
 }
 
 // ── Hearing test: sweep tone, user tekan bila tak dengar → save profile ──
-export function HearingTest({ onProfileSave }) {
+export function HearingTest({ onProfileSave, ears = {}, onEarsChange, onBalance }) {
+  const [ear, setEar] = useState('both') // both | L | R
+  const panRef = useRef(null)
   const [running, setRunning] = useState(false)
   const [freq, setFreq] = useState(1000)
   // level in dB attenuation: 0 = reference (kuat), -60 = sangat senyap
@@ -299,13 +302,28 @@ export function HearingTest({ onProfileSave }) {
     const gain = ctx.createGain()
     gain.gain.value = gainFromDb(levelDb)
     osc.frequency.value = freq
+    const pan = ctx.createStereoPanner()
+    pan.pan.value = panOf(ear)
+    panRef.current = pan
     osc.connect(gain)
-    gain.connect(ctx.destination)
+    gain.connect(pan)
+    pan.connect(ctx.destination)
     osc.start()
     oscRef.current = osc
     gainRef.current = gain
     setRunning(true)
   }
+
+  const panOf = (e) => (e === 'L' ? -1 : e === 'R' ? 1 : 0)
+  const setEarLive = (e) => {
+    setEar(e)
+    if (panRef.current) panRef.current.pan.value = panOf(e)
+  }
+  const markEar = () => {
+    const band = nearestBand(freq)
+    onEarsChange({ ...ears, [ear]: { ...ears[ear], [band]: levelDb } })
+  }
+  const balance = hearingBalanceFilters(ears)
 
   const setFreqLive = (f) => {
     setFreq(f)
@@ -345,15 +363,39 @@ export function HearingTest({ onProfileSave }) {
           <input type="range" min="-100" max="0" step="1" value={levelDb} onChange={(e) => setLevelLive(+e.target.value)} />
         </label>
       </div>
+      <label className="tb-inline">Ear
+        <select aria-label="Ear to test" value={ear} onChange={(e) => setEarLive(e.target.value)} style={{ flex: 'none' }}>
+          <option value="both">Both ears</option>
+          <option value="L">Left ear</option>
+          <option value="R">Right ear</option>
+        </select>
+      </label>
       <div className="hearing-bands">
         {bands.map((b) => (
           <button key={b} className={Math.round(freq) === b ? 'band-btn active' : 'band-btn'} onClick={() => setFreqLive(b)}>
             {b >= 1000 ? `${b / 1000}k` : b}
-            {thresholds[b] !== undefined && <span className="th"> {['normal', 'mild', 'moderate', 'severe', 'N/A'][thresholds[b]] || thresholds[b]}</span>}
+            {ear !== 'both' && ears[ear]?.[b] !== undefined && <span className="th"> {ears[ear][b]} dB</span>}
+            {ear === 'both' && thresholds[b] !== undefined && <span className="th"> {['normal', 'mild', 'moderate', 'severe', 'N/A'][thresholds[b]] || thresholds[b]}</span>}
           </button>
         ))}
       </div>
-      <div className="row">
+      {ear !== 'both' && (
+        <div className="row">
+          <button className="primary" onClick={markEar}>Mark this level for this ear</button>
+          <button onClick={() => onEarsChange({})} disabled={!ears.L && !ears.R}>Clear ear results</button>
+        </div>
+      )}
+      {(ears.L || ears.R) && (
+        <>
+          <div className="row">
+            <button onClick={() => onBalance(balance)}>⚖ Apply L/R balance EQ</button>
+          </div>
+          <p className="hint">{balance.length
+            ? `${balance.length} band(s) differ between your ears. Only the more sensitive ear is turned down (6 dB at most).`
+            : 'No band from 125 Hz to 8 kHz differs by 3 dB or more between your ears yet (test the same bands on both).'} This is not a medical hearing test — if one ear is clearly weaker, see a professional.</p>
+        </>
+      )}
+      {ear === 'both' && <div className="row">
         <select aria-label="Mark threshold for current frequency" defaultValue="" onChange={(e) => { if (e.target.value) { markThreshold(nearestBand(freq), +e.target.value); e.target.value = '' } }}>
           <option value="">Mark threshold for current freq…</option>
           <option value="0">Normal (0)</option>
@@ -363,7 +405,7 @@ export function HearingTest({ onProfileSave }) {
           <option value="4">Not audible</option>
         </select>
         <button onClick={saveProfile} disabled={!Object.keys(thresholds).length}>💾 Save hearing profile</button>
-      </div>
+      </div>}
     </div>
   )
 }

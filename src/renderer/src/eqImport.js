@@ -61,7 +61,7 @@ export function sanitizeFilters(arr) {
     const gain = +(f.gain ?? 0)
     const q = +(f.q ?? f.Q ?? 1.41)
     if (!type || !FILTER_TYPES.has(type) || !Number.isFinite(freq) || freq <= 0 || !Number.isFinite(gain)) continue
-    out.push({ type, freq, gain, q: Number.isFinite(q) && q > 0 ? q : 1.41, enabled: f.enabled !== false && f.disabled !== true, ...(f.ch === 'L' || f.ch === 'R' ? { ch: f.ch } : {}) })
+    out.push({ type, freq, gain, q: Number.isFinite(q) && q > 0 ? q : 1.41, enabled: f.enabled !== false && f.disabled !== true, ...(f.ch === 'L' || f.ch === 'R' ? { ch: f.ch } : {}), ...(f.by === 'match' || f.by === 'hearing' ? { by: f.by } : {}) })
   }
   return out
 }

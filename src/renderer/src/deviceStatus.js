@@ -21,10 +21,24 @@ export function canVerifyPush(handler, modelConfig, count) {
   return true
 }
 
+const PREGAIN_HANDLERS = ['walkplay', 'ktmicro', 'moondrop']
+
+// Pilihan "hantar pre-amp" (eksperimen) hanya untuk dongle yang tidak diketahui sama ada ia mengurusnya sendiri.
+export const canOfferPreamp = (handler, modelConfig) => PREGAIN_HANDLERS.includes(handler) && modelConfig?.deviceHandlesPregain === undefined
+
+// Nilai pre-amp yang ditulis ke daftar gandaan global, atau null = jangan tulis. Tak pernah positif (tak pernah menguatkan);
+// daftar dB bulat dibundarkan ke bawah supaya tak kurang daripada yang diperlukan.
+export function pregainToSend(handler, modelConfig, preamp, optIn) {
+  if (!PREGAIN_HANDLERS.includes(handler)) return null
+  if (modelConfig?.deviceHandlesPregain !== false && !(optIn && canOfferPreamp(handler, modelConfig))) return null
+  const v = Math.min(0, preamp || 0)
+  return handler === 'moondrop' ? v : Math.floor(v)
+}
+
 // Adakah Push benar-benar menghantar pre-amp ke dongle? (sepadan dengan pushXxx dalam DevicePanel.jsx)
-export function sendsPreamp(handler, modelConfig) {
+export function sendsPreamp(handler, modelConfig, optIn = false) {
   if (handler === 'fiio' || handler === 'jdslabs') return true
-  return ['walkplay', 'ktmicro', 'moondrop'].includes(handler) && modelConfig?.deviceHandlesPregain === false
+  return pregainToSend(handler, modelConfig, 0, optIn) !== null
 }
 
 export const balanceLabel = (v) => (!v ? 'Center' : v > 0 ? `L+${v}` : `R+${-v}`)
