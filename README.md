@@ -4,7 +4,7 @@ Frequency response comparison & hardware PEQ tool for IEMs and headphones — bu
 
 Compare **12,000+ measurements** from the world's largest public databases, generate AutoEQ in one click, apply EQ system-wide through **Equalizer APO**, or write it directly to DSP dongles like the **CrinEar Protocol Max**.
 
-![Version](https://img.shields.io/badge/version-1.9.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.9.1-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green) [![CI](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml/badge.svg)](https://github.com/getnotroll-hub/iemunity/actions/workflows/ci.yml)
 
 **[⬇ Download for Windows](https://github.com/getnotroll-hub/iemunity/releases/latest)** · [Quick start](#-quick-start) · [Report your dongle](https://github.com/getnotroll-hub/iemunity/issues/new?template=dongle-report.yml)
 
@@ -27,6 +27,9 @@ Compare **12,000+ measurements** from the world's largest public databases, gene
 ---
 
 ## 🆕 What's new
+
+**1.9.1**
+- **Fixed: dongle pre-amp limit** — an extreme pre-amp value from an imported file could wrap around into a loud boost when written to a dongle; it is now limited to −30 … +10 dB. Please update from 1.9.0 and earlier.
 
 **1.9.0**
 - **Match left / right** — one click adds per-ear filters that even out the two sides of a measurement
